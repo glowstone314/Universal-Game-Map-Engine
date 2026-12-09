@@ -1,30 +1,41 @@
 extends Node2D
-## 地图编辑器（M2）：单地图编辑闭环 + 组件模板 + 区域填色 + 坐标系统
+## 地图编辑器（M3）：多维度/多地图 + 跳转组件
 ##
-## 工具状态机：选择 / 添加组件（含从模板）/ 矩形填色 / 多边形填色 / 画笔填色 / 吸管
-## 所有增删改走快照式 UndoRedo；位置与颜色拖动为实时应用（不进历史，见设计稿风险）
+## 当前地图模型：所有编辑操作（组件/区域/填色/标定）作用于"当前地图"；
+## 点击某地图的背景/组件/区域会聚焦该地图（z_index 置顶并切换当前）。
+## 跳转组件：组件可配置目标 维度/地图/游戏坐标，检查器里可一键前往。
 
 const MAIN_MENU_SCENE := "res://scenes/main_menu.tscn"
 const SELECT_THRESHOLD := 24.0  # 屏幕像素基准，实际按相机缩放换算
 const BRUSH_WIDTH := 24.0
 const BRUSH_MIN_STEP := 4.0     # 画笔采点最小间距（地图本地像素）
+const MAP_SLOT_OFFSET := 2100.0 # 新建地图的摆放间隔
+const FOCUSED_Z := 10
 
 enum Tool { SELECT, PLACE, FILL_RECT, FILL_POLY, FILL_BRUSH, PICKER, CALIBRATE }
 
 var project_id := ""
 var project_data := {}
-var history := UndoRedo.new()
+
+## 快照式历史：_history[0.._history_index] 为已应用状态；
+## 提交只入栈（不触发重建），撤销/重做才应用快照并重建。
+## 不用 UndoRedo 类：其 commit_action 会立刻执行 do 方法，导致每次提交都整场重建。
+var _history: Array[Dictionary] = []
+var _history_index := -1
+
+var current_dim_index := 0
+var current_map_id := ""
 
 var camera: CameraController
 var dimension_root: Node2D
-var map_nodes: Array[MapNode] = []
+var map_nodes: Array[MapNode] = []  # 当前维度的全部地图
 var selected_node: ComponentNode = null
 var selected_region: Dictionary = {}  # 指向 regions 数组元素的引用
 
 # 工具状态
 var active_tool: Tool = Tool.SELECT
 var tool_buttons: Array[Button] = []
-var _pending_template := {}          # PLACE 时使用的模板数据（空 = 普通组件）
+var _pending_template := {}
 var _fill_color := Color("#3a7bd5")
 var _fill_tag := "walkable"
 var _rect_has_corner := false
@@ -39,25 +50,42 @@ var title_label: Label
 var _status_label: Label
 var _inspector_box: VBoxContainer
 var _template_box: VBoxContainer
+var _template_name_input: LineEdit
+var _new_template_dialog: AcceptDialog
 var _fill_color_btn: ColorPickerButton
 var _fill_tag_edit: LineEdit
-var _new_template_dialog: AcceptDialog
-var _template_name_input: LineEdit
+var _calib_box: VBoxContainer
 var _calib_dialog: AcceptDialog
 var _calib_gx: SpinBox
 var _calib_gy: SpinBox
 var _calib_pending_pixel := Vector2.ZERO
-var _calib_box: VBoxContainer
 var _coord_spins := {}  # "origin_0"/"step_1"/... → SpinBox
 var _axis_x_check: CheckBox
 var _axis_y_check: CheckBox
 var _axis_swap_check: CheckBox
 var _file_dialog: FileDialog
 
+# 维度/地图管理 UI
+var _dim_option: OptionButton
+var _map_option: OptionButton
+var _map_pos_x: SpinBox
+var _map_pos_y: SpinBox
+var _map_rot: SpinBox
+var _map_scale: SpinBox
+var _delete_map_dialog: ConfirmationDialog
+var _delete_dim_dialog: ConfirmationDialog
+var _rename_dialog: AcceptDialog
+var _rename_input: LineEdit
+var _rename_kind := ""  # "map" / "dimension"
+var _delete_map_id := ""
+var _delete_dim_id := ""
+
+# 跳转编辑 UI
+var _jump_dim_ids: Array = []
+var _jump_map_ids: Array = []
+
 var _view_initialized := false
-var _mutation_name := ""
-var _snapshot_before := {}
-var _file_purpose := ""  # "background" / "icon_add" / "icon_replace"
+var _file_purpose := ""  # "background" / "dim_background" / "icon_add" / "icon_replace"
 var _icon_replace_comp: Dictionary = {}
 var _icon_replace_index := -1
 
@@ -73,6 +101,9 @@ func _ready() -> void:
 		Store.current_project_id = ""
 		get_tree().change_scene_to_file.call_deferred(MAIN_MENU_SCENE)
 		return
+	current_map_id = ""
+	_history = [project_data.duplicate(true)]
+	_history_index = 0
 	_build_world()
 	_build_ui()
 	_refresh_all()
@@ -109,35 +140,69 @@ func _refresh_all() -> void:
 	map_nodes.clear()
 
 	var dims: Array = project_data.get("dimensions", [])
-	if not dims.is_empty():
-		var dim: Dictionary = dims[0]
-		var bg_info: Dictionary = dim.get("background", {})
-		var dim_bg := Polygon2D.new()
-		var s := 10000.0
-		dim_bg.polygon = PackedVector2Array([
-			Vector2(-s, -s), Vector2(s, -s), Vector2(s, s), Vector2(-s, s),
-		])
-		dim_bg.color = Color(String(bg_info.get("color", "#1c1c26")))
-		dimension_root.add_child(dim_bg)
+	if dims.is_empty():
+		return
+	if current_dim_index < 0 or current_dim_index >= dims.size():
+		current_dim_index = 0
+	var dim: Dictionary = dims[current_dim_index]
 
-		for map_data: Dictionary in dim.get("maps", []):
-			var node := MapNode.new()
-			dimension_root.add_child(node)
-			node.setup(map_data, project_id)
-			node.rebuild_components()
-			map_nodes.append(node)
+	# 维度大背景：底色 + 可选背景图
+	var bg_info: Dictionary = dim.get("background", {})
+	var dim_bg := Polygon2D.new()
+	var s := 10000.0
+	dim_bg.polygon = PackedVector2Array([
+		Vector2(-s, -s), Vector2(s, -s), Vector2(s, s), Vector2(-s, s),
+	])
+	dim_bg.color = Color(String(bg_info.get("color", "#1c1c26")))
+	dimension_root.add_child(dim_bg)
+	var dim_img := String(bg_info.get("image", ""))
+	if dim_img != "":
+		var dim_sprite := Sprite2D.new()
+		dim_sprite.centered = false
+		dim_sprite.texture = Store.load_texture_from_project(project_id, dim_img)
+		dimension_root.add_child(dim_sprite)
 
+	for map_data: Dictionary in dim.get("maps", []):
+		var node := MapNode.new()
+		dimension_root.add_child(node)
+		node.setup(map_data, project_id)
+		node.rebuild_components()
+		map_nodes.append(node)
+
+	_apply_map_z()
 	if not _view_initialized and not map_nodes.is_empty():
 		camera.global_position = map_nodes[0].center_world()
 		_view_initialized = true
-	var map_node := _first_map_node()
+	var map_node := _current_map_node()
 	if map_node != null:
 		var cs: Dictionary = map_node.map_data.get("coordinate_system", {})
 		if _coord_spins.size() > 0:
 			_refresh_coord_ui(map_node, cs)
 		_refresh_calib_list()
+	_sync_map_ui()
 	_rebuild_inspector()
 	_refresh_templates()
+
+
+func _apply_map_z() -> void:
+	for node in map_nodes:
+		node.z_index = FOCUSED_Z if node.map_id() == current_map_id else 0
+
+
+## 聚焦地图：置顶 + 切换当前 + 同步左侧 UI（不重建场景）
+func _focus_map(map_id: String) -> void:
+	if map_id == "":
+		return
+	var changed := map_id != current_map_id
+	current_map_id = map_id
+	_apply_map_z()
+	_sync_map_ui()
+	var map_node := _current_map_node()
+	if map_node != null:
+		_refresh_coord_ui(map_node, map_node.map_data.get("coordinate_system", {}))
+		_refresh_calib_list()
+	if changed:
+		_set_status("当前地图：%s" % _current_map_data().get("name", ""))
 
 
 # ---------- UI ----------
@@ -187,6 +252,82 @@ func _build_left_panel() -> void:
 	left_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	left_box.add_theme_constant_override("separation", 8)
 	left_scroll.add_child(left_box)
+
+	# —— 维度 / 地图管理 ——
+	_section_header_into(left_box, "维度")
+	_dim_option = OptionButton.new()
+	_dim_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_dim_option.item_selected.connect(_on_dim_selected)
+	left_box.add_child(_dim_option)
+	var dim_btn_row := HBoxContainer.new()
+	dim_btn_row.add_theme_constant_override("separation", 4)
+	var add_dim_btn := Button.new()
+	add_dim_btn.text = "+维度"
+	add_dim_btn.pressed.connect(_on_add_dimension)
+	dim_btn_row.add_child(add_dim_btn)
+	var ren_dim_btn := Button.new()
+	ren_dim_btn.text = "重命名"
+	ren_dim_btn.pressed.connect(_on_rename_dimension)
+	dim_btn_row.add_child(ren_dim_btn)
+	var del_dim_btn := Button.new()
+	del_dim_btn.text = "删除"
+	del_dim_btn.pressed.connect(_on_delete_dimension_request)
+	dim_btn_row.add_child(del_dim_btn)
+	left_box.add_child(dim_btn_row)
+
+	_section_header_into(left_box, "地图")
+	_map_option = OptionButton.new()
+	_map_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_map_option.item_selected.connect(_on_map_selected)
+	left_box.add_child(_map_option)
+	var map_btn_row := HBoxContainer.new()
+	map_btn_row.add_theme_constant_override("separation", 4)
+	var add_map_btn := Button.new()
+	add_map_btn.text = "+地图"
+	add_map_btn.pressed.connect(_on_add_map)
+	map_btn_row.add_child(add_map_btn)
+	var ren_map_btn := Button.new()
+	ren_map_btn.text = "重命名"
+	ren_map_btn.pressed.connect(_on_rename_map)
+	map_btn_row.add_child(ren_map_btn)
+	var del_map_btn := Button.new()
+	del_map_btn.text = "删除"
+	del_map_btn.pressed.connect(_on_delete_map_request)
+	map_btn_row.add_child(del_map_btn)
+	left_box.add_child(map_btn_row)
+
+	_section_header_into(left_box, "当前地图变换")
+	var map_pos_row := HBoxContainer.new()
+	var map_pos_label := Label.new()
+	map_pos_label.text = "位置"
+	map_pos_row.add_child(map_pos_label)
+	_map_pos_x = _make_map_spin(-100000.0, 100000.0, 1.0)
+	_map_pos_x.value_changed.connect(_on_map_transform_changed)
+	map_pos_row.add_child(_map_pos_x)
+	_map_pos_y = _make_map_spin(-100000.0, 100000.0, 1.0)
+	_map_pos_y.value_changed.connect(_on_map_transform_changed)
+	map_pos_row.add_child(_map_pos_y)
+	left_box.add_child(map_pos_row)
+	var map_rot_row := HBoxContainer.new()
+	var map_rot_label := Label.new()
+	map_rot_label.text = "旋转°"
+	map_rot_row.add_child(map_rot_label)
+	_map_rot = _make_map_spin(-180.0, 180.0, 1.0)
+	_map_rot.value_changed.connect(_on_map_transform_changed)
+	map_rot_row.add_child(_map_rot)
+	left_box.add_child(map_rot_row)
+	var map_scale_row := HBoxContainer.new()
+	var map_scale_label := Label.new()
+	map_scale_label.text = "缩放"
+	map_scale_row.add_child(map_scale_label)
+	_map_scale = _make_map_spin(0.05, 8.0, 0.05)
+	_map_scale.value_changed.connect(_on_map_transform_changed)
+	map_scale_row.add_child(_map_scale)
+	left_box.add_child(map_scale_row)
+	var dim_bg_btn := Button.new()
+	dim_bg_btn.text = "导入维度背景图"
+	dim_bg_btn.pressed.connect(_open_file_dialog.bind("dim_background"))
+	left_box.add_child(dim_bg_btn)
 
 	# —— 工具 ——
 	_section_header_into(left_box, "工具")
@@ -263,7 +404,7 @@ func _build_left_panel() -> void:
 
 	# —— 坐标系统 ——
 	_section_header_into(left_box, "坐标系统")
-	var map_data := _first_map_data()
+	var map_data := _current_map_data()
 	var cs: Dictionary = map_data.get("coordinate_system", {})
 
 	var coord_check := CheckBox.new()
@@ -337,8 +478,46 @@ func _build_left_panel() -> void:
 	add_child(_calib_dialog)
 
 	left_box.add_child(_hint_label(
-		"操作说明\n\n滚轮：缩放\n中键拖拽：平移\n右键拖拽：旋转\n左键：按当前工具操作\nEnter/双击：结束多边形\nDelete：删除选中\nCtrl+S：保存\nCtrl+Z / Ctrl+Shift+Z：撤销 / 重做\nEsc：回到选择工具"))
+		"操作说明\n\n滚轮：缩放\n中键拖拽：平移\n右键拖拽：旋转\n左键：按当前工具操作（点击地图聚焦）\nEnter/双击：结束多边形\nDelete：删除选中\nCtrl+S：保存\nCtrl+Z / Ctrl+Shift+Z：撤销 / 重做\nEsc：回到选择工具"))
 	ui_layer.add_child(left)
+
+	# 重命名对话框
+	_rename_dialog = AcceptDialog.new()
+	_rename_dialog.title = "重命名"
+	_rename_dialog.ok_button_text = "确定"
+	var ren_box := VBoxContainer.new()
+	var ren_label := Label.new()
+	ren_label.text = "新名称："
+	ren_box.add_child(ren_label)
+	_rename_input = LineEdit.new()
+	_rename_input.custom_minimum_size = Vector2(320, 0)
+	ren_box.add_child(_rename_input)
+	_rename_dialog.add_child(ren_box)
+	_rename_dialog.confirmed.connect(_on_rename_confirmed)
+	add_child(_rename_dialog)
+
+	# 删除地图 / 维度确认框
+	_delete_map_dialog = ConfirmationDialog.new()
+	_delete_map_dialog.title = "删除地图"
+	_delete_map_dialog.dialog_text = "删除地图「%s」？指向它的跳转将被清空（Ctrl+Z 可撤销）。" % String(map_data["name"])
+	_delete_map_dialog.ok_button_text = "删除"
+	_delete_map_dialog.confirmed.connect(_on_delete_map_confirmed)
+	add_child(_delete_map_dialog)
+	_delete_dim_dialog = ConfirmationDialog.new()
+	_delete_dim_dialog.title = "删除维度"
+	_delete_dim_dialog.dialog_text = "维度及其全部地图将被删除（本次操作可 Ctrl+Z 撤销），指向它们的跳转会被清空。确定删除吗？"
+	_delete_dim_dialog.ok_button_text = "删除"
+	_delete_dim_dialog.confirmed.connect(_on_delete_dim_confirmed)
+	add_child(_delete_dim_dialog)
+
+
+func _make_map_spin(min_v: float, max_v: float, step_v: float) -> SpinBox:
+	var spin := SpinBox.new()
+	spin.min_value = min_v
+	spin.max_value = max_v
+	spin.step = step_v
+	spin.custom_minimum_size = Vector2(64, 0)
+	return spin
 
 
 func _build_right_panel() -> void:
@@ -371,34 +550,10 @@ func _build_statusbar() -> void:
 	bottom.offset_top = -32.0
 	bottom.offset_bottom = 0.0
 	_status_label = Label.new()
-	_status_label.text = "M2：模板 / 填色 / 坐标系统（切回主菜单时自动保存）"
+	_status_label.text = "M3：多维度/多地图 + 跳转组件（切回主菜单时自动保存）"
 	_status_label.modulate = Color(1.0, 1.0, 1.0, 0.85)
 	bottom.add_child(_status_label)
 	ui_layer.add_child(bottom)
-
-
-func _section_header_into(box: VBoxContainer, text: String) -> void:
-	var label := Label.new()
-	label.text = text
-	label.add_theme_font_size_override("font_size", 16)
-	box.add_child(label)
-
-
-func _add_coord_row(box: VBoxContainer, title: String, values: Array, kind: String) -> void:
-	var row := HBoxContainer.new()
-	var label := Label.new()
-	label.text = title
-	row.add_child(label)
-	for axis in 2:
-		var spin := SpinBox.new()
-		spin.min_value = 0.0
-		spin.max_value = 100000.0
-		spin.value = float(values[axis])
-		spin.custom_minimum_size = Vector2(70, 0)
-		spin.value_changed.connect(_on_coord_value_changed.bind("%s_%d" % [kind, axis]))
-		row.add_child(spin)
-		_coord_spins["%s_%d" % [kind, axis]] = spin
-	box.add_child(row)
 
 
 func _hint_label(text: String) -> Label:
@@ -407,6 +562,13 @@ func _hint_label(text: String) -> Label:
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	label.modulate = Color(1.0, 1.0, 1.0, 0.7)
 	return label
+
+
+func _section_header_into(box: VBoxContainer, text: String) -> void:
+	var label := Label.new()
+	label.text = text
+	label.add_theme_font_size_override("font_size", 16)
+	box.add_child(label)
 
 
 func _del_button(callback: Callable) -> Button:
@@ -418,6 +580,194 @@ func _del_button(callback: Callable) -> Button:
 
 func _set_status(text: String) -> void:
 	_status_label.text = text
+
+
+# ---------- 维度 / 地图管理 ----------
+
+func _on_dim_selected(index: int) -> void:
+	var dims: Array = project_data.get("dimensions", [])
+	if index < 0 or index >= dims.size():
+		return
+	current_dim_index = index
+	current_map_id = ""
+	_refresh_all()
+
+
+func _on_map_selected(index: int) -> void:
+	var maps: Array = _current_dim_data().get("maps", [])
+	if index < 0 or index >= maps.size():
+		return
+	_focus_map(String(maps[index]["id"]))
+
+
+func _on_add_map() -> void:
+	var dim := _current_dim_data()
+	if dim.is_empty():
+		return
+	_begin_mutation("新建地图")
+	var maps: Array = dim["maps"]
+	var map_data := Store.new_map_data("地图 %d" % (maps.size() + 1),
+		Vector2(MAP_SLOT_OFFSET * maps.size(), 0.0))
+	maps.append(map_data)
+	_commit_mutation()
+	current_map_id = String(map_data["id"])
+	_refresh_all()
+	_set_status("已新建地图 %s（变换可在左侧调整）" % map_data["name"])
+
+
+func _on_add_dimension() -> void:
+	_begin_mutation("新建维度")
+	var dims: Array = project_data.get("dimensions", [])
+	var dim := Store._new_dimension(Store.gen_id("dim"), "维度 %d" % (dims.size() + 1))
+	dims.append(dim)
+	_commit_mutation()
+	current_dim_index = dims.size() - 1
+	current_map_id = String((dim["maps"][0] as Dictionary)["id"])
+	_refresh_all()
+	_set_status("已新建维度 %s" % dim["name"])
+
+
+func _on_rename_map() -> void:
+	_rename_kind = "map"
+	_rename_dialog.title = "重命名地图"
+	_rename_input.text = String(_current_map_data().get("name", ""))
+	_rename_dialog.popup_centered()
+
+
+func _on_rename_dimension() -> void:
+	_rename_kind = "dimension"
+	_rename_dialog.title = "重命名维度"
+	_rename_input.text = String(_current_dim_data().get("name", ""))
+	_rename_dialog.popup_centered()
+
+
+func _on_rename_confirmed() -> void:
+	var new_name := _rename_input.text.strip_edges()
+	if new_name == "":
+		return
+	_begin_mutation("重命名")
+	if _rename_kind == "map":
+		_current_map_data()["name"] = new_name
+	else:
+		_current_dim_data()["name"] = new_name
+	_commit_mutation()
+	_sync_map_ui()
+
+
+func _on_delete_map_request() -> void:
+	var map_data := _current_map_data()
+	if map_data.is_empty():
+		return
+	if (_current_dim_data().get("maps", []) as Array).size() <= 1:
+		_set_status("维度至少需要保留一张地图")
+		return
+	_delete_map_id = String(map_data["id"])
+	_delete_map_dialog.dialog_text = "删除地图「%s」？指向它的跳转将被清空（Ctrl+Z 可撤销）。" % String(map_data["name"])
+	_delete_map_dialog.popup_centered()
+
+
+func _on_delete_map_confirmed() -> void:
+	if _delete_map_id == "":
+		return
+	_begin_mutation("删除地图")
+	var maps: Array = _current_dim_data()["maps"]
+	for i in maps.size():
+		if String((maps[i] as Dictionary)["id"]) == _delete_map_id:
+			maps.remove_at(i)
+			break
+	_null_jumps_to_map(_delete_map_id)
+	if current_map_id == _delete_map_id:
+		current_map_id = ""
+	_commit_mutation()
+	_delete_map_id = ""
+	_refresh_all()
+
+
+func _on_delete_dimension_request() -> void:
+	var dims: Array = project_data.get("dimensions", [])
+	if dims.size() <= 1:
+		_set_status("项目至少需要保留一个维度")
+		return
+	_delete_dim_id = String(_current_dim_data()["id"])
+	_delete_dim_dialog.dialog_text = "删除维度「%s」及其全部地图？指向它们的跳转将被清空（Ctrl+Z 可撤销）。" % String(_current_dim_data().get("name", ""))
+	_delete_dim_dialog.popup_centered()
+
+
+func _on_delete_dim_confirmed() -> void:
+	if _delete_dim_id == "":
+		return
+	_begin_mutation("删除维度")
+	var dims: Array = project_data["dimensions"]
+	for i in dims.size():
+		if String((dims[i] as Dictionary)["id"]) == _delete_dim_id:
+			# 清空全项目内指向该维度的跳转
+			for d2: Dictionary in dims:
+				for m2: Dictionary in d2.get("maps", []):
+					for c2: Dictionary in m2.get("components", []):
+						var j: Variant = c2.get("jump")
+						if j != null and (j as Dictionary).get("dimension_id", "") == _delete_dim_id:
+							c2["jump"] = null
+			dims.remove_at(i)
+			break
+	_commit_mutation()
+	_delete_dim_id = ""
+	current_dim_index = 0
+	current_map_id = ""
+	_refresh_all()
+
+
+## 清空全项目内指向 map_id 的跳转
+func _null_jumps_to_map(map_id: String) -> void:
+	for d: Dictionary in project_data.get("dimensions", []):
+		for m: Dictionary in d.get("maps", []):
+			for c: Dictionary in m.get("components", []):
+				var j: Variant = c.get("jump")
+				if j != null and (j as Dictionary).get("map_id", "") == map_id:
+					c["jump"] = null
+
+
+func _sync_map_ui() -> void:
+	if _dim_option == null:
+		return
+	var dims: Array = project_data.get("dimensions", [])
+	_dim_option.clear()
+	var dim_idx := -1
+	for i in dims.size():
+		_dim_option.add_item(String((dims[i] as Dictionary).get("name", "维度")))
+		if String((dims[i] as Dictionary)["id"]) == String(_current_dim_data().get("id", "")):
+			dim_idx = i
+	_dim_option.select(dim_idx)
+	_map_option.clear()
+	var maps: Array = _current_dim_data().get("maps", [])
+	var map_idx := -1
+	for i in maps.size():
+		_map_option.add_item(String((maps[i] as Dictionary).get("name", "地图")))
+		if String((maps[i] as Dictionary)["id"]) == current_map_id:
+			map_idx = i
+	_map_option.select(map_idx)
+	var map_data := _current_map_data()
+	if map_data.is_empty() or _map_pos_x == null:
+		return
+	var t: Dictionary = map_data.get("transform", {})
+	var pos: Array = t.get("position", [0.0, 0.0])
+	_map_pos_x.set_value_no_signal(float(pos[0]))
+	_map_pos_y.set_value_no_signal(float(pos[1]))
+	_map_rot.set_value_no_signal(rad_to_deg(float(t.get("rotation", 0.0))))
+	_map_scale.set_value_no_signal(float(t.get("scale", 1.0)))
+
+
+func _on_map_transform_changed(_value: float) -> void:
+	# 地图变换实时应用，不进撤销历史（与组件位置一致）
+	var map_node := _current_map_node()
+	if map_node == null:
+		return
+	var t: Dictionary = map_node.map_data["transform"]
+	t["position"] = [_map_pos_x.value, _map_pos_y.value]
+	t["rotation"] = deg_to_rad(_map_rot.value)
+	t["scale"] = _map_scale.value
+	map_node.position = Vector2(_map_pos_x.value, _map_pos_y.value)
+	map_node.rotation = deg_to_rad(_map_rot.value)
+	map_node.scale = Vector2.ONE * _map_scale.value
 
 
 # ---------- 工具切换 ----------
@@ -437,7 +787,7 @@ func _set_tool(t: Tool) -> void:
 			tool_buttons[i].set_pressed_no_signal(false)
 	match t:
 		Tool.SELECT:
-			_set_status("选择工具：点击组件/区域进行编辑")
+			_set_status("选择工具：点击组件/区域进行编辑；点击地图背景聚焦")
 		Tool.PLACE:
 			_set_status("点击画布放置组件" + ("（来自模板）" if not _pending_template.is_empty() else ""))
 		Tool.FILL_RECT:
@@ -550,20 +900,37 @@ func _on_tag_preset(preset: String) -> void:
 # ---------- 坐标系统 ----------
 
 func _on_coord_enabled(on: bool) -> void:
-	var map_node := _first_map_node()
+	var map_node := _current_map_node()
 	if map_node == null:
 		return
 	var cs: Dictionary = map_node.map_data["coordinate_system"]
 	cs["enabled"] = on
 	map_node.coord_overlay.configure(cs, map_node.bg_size)
 	if on:
-		_set_status("坐标系统已启用：白色网格 = 步长，黄十字 = 原点(0,0)，左下角实时显示鼠标坐标")
+		_set_status("坐标系统已启用：白色网格 = 步长，黄十字 = 原点(0,0)，底部实时显示鼠标坐标")
 	else:
 		_set_status("坐标系统已关闭")
 
 
+func _add_coord_row(box: VBoxContainer, title: String, values: Array, kind: String) -> void:
+	var row := HBoxContainer.new()
+	var label := Label.new()
+	label.text = title
+	row.add_child(label)
+	for axis in 2:
+		var spin := SpinBox.new()
+		spin.min_value = 0.0
+		spin.max_value = 100000.0
+		spin.value = float(values[axis])
+		spin.custom_minimum_size = Vector2(70, 0)
+		spin.value_changed.connect(_on_coord_value_changed.bind("%s_%d" % [kind, axis]))
+		row.add_child(spin)
+		_coord_spins["%s_%d" % [kind, axis]] = spin
+	box.add_child(row)
+
+
 func _on_coord_value_changed(value: float, key: String) -> void:
-	var map_node := _first_map_node()
+	var map_node := _current_map_node()
 	if map_node == null:
 		return
 	var cs: Dictionary = map_node.map_data["coordinate_system"]
@@ -597,7 +964,7 @@ func _sync_axis_checks(cs: Dictionary) -> void:
 
 
 func _on_axis_swap_toggled(swapped: bool) -> void:
-	var map_node := _first_map_node()
+	var map_node := _current_map_node()
 	if map_node == null:
 		return
 	var cs: Dictionary = map_node.map_data["coordinate_system"]
@@ -612,7 +979,7 @@ func _on_axis_swap_toggled(swapped: bool) -> void:
 
 
 func _on_axis_toggled(inverted: bool, axis: String) -> void:
-	var map_node := _first_map_node()
+	var map_node := _current_map_node()
 	if map_node == null:
 		return
 	var cs: Dictionary = map_node.map_data["coordinate_system"]
@@ -631,7 +998,7 @@ func _on_calib_confirmed() -> void:
 
 ## 新增标定点：与原点（游戏坐标 0,0）两点计算步长；某轴游戏坐标为 0 时该轴保持原值
 func _add_calibration_point(pixel: Vector2, game: Vector2) -> void:
-	var map_node := _first_map_node()
+	var map_node := _current_map_node()
 	if map_node == null:
 		return
 	var cs: Dictionary = map_node.map_data["coordinate_system"]
@@ -645,7 +1012,7 @@ func _add_calibration_point(pixel: Vector2, game: Vector2) -> void:
 
 
 func _on_del_calibration_point(index: int) -> void:
-	var map_node := _first_map_node()
+	var map_node := _current_map_node()
 	if map_node == null:
 		return
 	var cs: Dictionary = map_node.map_data["coordinate_system"]
@@ -663,14 +1030,14 @@ func _on_del_calibration_point(index: int) -> void:
 
 
 func _recalculate_step() -> void:
-	var map_node := _first_map_node()
+	var map_node := _current_map_node()
 	if map_node == null:
 		return
 	var cs: Dictionary = map_node.map_data["coordinate_system"]
 	var pts: Array = cs.get("calibration_points", [])
 	if pts.is_empty():
 		return
-	# 两点定步长：原点像素(游戏坐标 0,0) 与最新标定点；含轴方向
+	# 两点定步长：原点像素(游戏坐标 0,0) 与最新标定点；含轴方向与 XY 互换
 	var p: Dictionary = pts[pts.size() - 1]
 	var o: Array = cs.get("origin", [0.0, 0.0])
 	var s: Array = cs.get("step", [100.0, 100.0])
@@ -706,7 +1073,7 @@ func _refresh_calib_list() -> void:
 	for child in _calib_box.get_children():
 		_calib_box.remove_child(child)
 		child.queue_free()
-	var map_node := _first_map_node()
+	var map_node := _current_map_node()
 	if map_node == null:
 		return
 	var pts: Array = map_node.map_data["coordinate_system"].get("calibration_points", [])
@@ -746,14 +1113,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		if key.ctrl_pressed and key.keycode == KEY_S:
 			_save_now()
 		elif key.ctrl_pressed and key.shift_pressed and key.keycode == KEY_Z:
-			if history.has_redo():
-				history.redo()
+			_redo()
 		elif key.ctrl_pressed and key.keycode == KEY_Y:
-			if history.has_redo():
-				history.redo()
+			_redo()
 		elif key.ctrl_pressed and key.keycode == KEY_Z:
-			if history.has_undo():
-				history.undo()
+			_undo()
 		elif key.keycode == KEY_DELETE:
 			_delete_selected()
 		elif key.keycode == KEY_ESCAPE and active_tool != Tool.SELECT:
@@ -763,7 +1127,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _on_canvas_click(world_pos: Vector2, mb: InputEventMouseButton) -> void:
-	var map_node := _first_map_node()
+	var map_node := _current_map_node()
 	if map_node == null:
 		return
 	var local := map_node.to_local(world_pos)
@@ -792,11 +1156,11 @@ func _on_canvas_click(world_pos: Vector2, mb: InputEventMouseButton) -> void:
 			_calib_gy.set_value_no_signal(0.0)
 			_calib_dialog.popup_centered()
 		Tool.SELECT:
-			_do_select(world_pos, local)
+			_do_select(world_pos)
 
 
 func _on_canvas_motion(world_pos: Vector2) -> void:
-	var map_node := _first_map_node()
+	var map_node := _current_map_node()
 	if map_node == null:
 		return
 	var local := map_node.to_local(world_pos)
@@ -820,7 +1184,7 @@ func _on_canvas_motion(world_pos: Vector2) -> void:
 
 
 func _update_coord_readout(world_pos: Vector2) -> void:
-	var map_node := _first_map_node()
+	var map_node := _current_map_node()
 	if map_node == null:
 		return
 	var cs: Dictionary = map_node.map_data.get("coordinate_system", {})
@@ -850,7 +1214,7 @@ func _place_component_from_pending(local: Vector2) -> void:
 		comp = Store.component_from_template(_pending_template, local)
 	else:
 		comp = Store.new_component(local)
-	_first_map_data()["components"].append(comp)
+	_current_map_data()["components"].append(comp)
 	_commit_mutation()
 	_set_tool(Tool.SELECT)
 	_refresh_all()
@@ -866,7 +1230,7 @@ func _finish_rect(b: Vector2) -> void:
 	if Rect2(a, b - a).abs().get_area() < 4.0:
 		return
 	_begin_mutation("矩形填色")
-	_first_map_data()["regions"].append(Store.new_region("rect",
+	_current_map_data()["regions"].append(Store.new_region("rect",
 		{"a": [a.x, a.y], "b": [b.x, b.y]}, _fill_color, _fill_tag))
 	_commit_mutation()
 	_after_mutation()
@@ -898,7 +1262,7 @@ func _finish_poly() -> void:
 		_poly_points = PackedVector2Array()
 		return
 	_begin_mutation("多边形填色")
-	_first_map_data()["regions"].append(Store.new_region("polygon",
+	_current_map_data()["regions"].append(Store.new_region("polygon",
 		{"points": _arr_of_points(_poly_points)}, _fill_color, _fill_tag))
 	_commit_mutation()
 	_poly_points = PackedVector2Array()
@@ -922,7 +1286,7 @@ func _commit_brush() -> void:
 	if _brush_stroke.size() < 1:
 		return
 	_begin_mutation("画笔填色")
-	_first_map_data()["regions"].append(Store.new_region("brush",
+	_current_map_data()["regions"].append(Store.new_region("brush",
 		{"points": _arr_of_points(_brush_stroke), "width": BRUSH_WIDTH}, _fill_color, _fill_tag))
 	_commit_mutation()
 	_brush_stroke = PackedVector2Array()
@@ -939,23 +1303,164 @@ func _pick_color(local: Vector2, map_node: MapNode) -> void:
 	_set_status("取色成功：%s" % c.to_html(false))
 
 
-func _do_select(world_pos: Vector2, map_local: Vector2) -> void:
+func _do_select(world_pos: Vector2) -> void:
 	_clear_selection()
+	# 1. 组件（跨全部地图，优先级最高）
 	var comp := _pick_component(world_pos)
 	if comp != null:
 		comp.selected = true
 		selected_node = comp
-	else:
-		var layer := _region_layer()
-		if layer != null:
-			var region: Dictionary = layer.region_at(map_local)
-			if not region.is_empty():
-				selected_region = region
+		if comp.parent_map != null:
+			_focus_map(comp.parent_map.map_id())
+		_rebuild_inspector()
+		return
+	# 2. 区域（跨全部地图，后画的在上层）
+	for i in range(map_nodes.size() - 1, -1, -1):
+		var n := map_nodes[i]
+		var region: Dictionary = n.region_layer.region_at(n.to_local(world_pos))
+		if not region.is_empty():
+			selected_region = region
+			_focus_map(n.map_id())
+			_rebuild_inspector()
+			return
+	# 3. 地图背景命中 → 聚焦该地图
+	var hit := _pick_map_at(world_pos)
+	if hit != null:
+		_focus_map(hit.map_id())
 	_rebuild_inspector()
+
+
+## 点在哪张地图的背景范围内（从后往前，后建的在上）
+func _pick_map_at(world_pos: Vector2) -> MapNode:
+	for i in range(map_nodes.size() - 1, -1, -1):
+		var n := map_nodes[i]
+		if Rect2(Vector2.ZERO, n.bg_size).has_point(n.to_local(world_pos)):
+			return n
+	return null
 
 
 func _arr_of_points(pts: PackedVector2Array) -> Array:
 	return Geo.points_to_arr(pts)
+
+
+# ---------- 跳转组件 ----------
+
+func _on_jump_toggled(on: bool) -> void:
+	if selected_node == null:
+		return
+	_begin_mutation("设置跳转")
+	if on:
+		selected_node.comp_data["jump"] = {
+			"dimension_id": String(_current_dim_data().get("id", "")),
+			"map_id": current_map_id,
+			"position": [0.0, 0.0],
+		}
+	else:
+		selected_node.comp_data["jump"] = null
+	_commit_mutation()
+	selected_node.refresh_visual()
+	_rebuild_inspector()
+
+
+func _on_jump_dim_selected(index: int) -> void:
+	if selected_node == null or index < 0 or index >= _jump_dim_ids.size():
+		return
+	var jump: Variant = selected_node.comp_data.get("jump")
+	if jump == null:
+		return
+	var dim_id := String(_jump_dim_ids[index])
+	var dim := _find_dim_by_id(dim_id)
+	var map_id := ""
+	var maps: Array = dim.get("maps", [])
+	if not maps.is_empty():
+		map_id = String((maps[0] as Dictionary)["id"])
+	_begin_mutation("修改跳转目标维度")
+	(jump as Dictionary)["dimension_id"] = dim_id
+	(jump as Dictionary)["map_id"] = map_id
+	_commit_mutation()
+	_rebuild_inspector()
+
+
+func _on_jump_map_selected(index: int) -> void:
+	if selected_node == null or index < 0 or index >= _jump_map_ids.size():
+		return
+	var jump: Variant = selected_node.comp_data.get("jump")
+	if jump == null:
+		return
+	_begin_mutation("修改跳转目标地图")
+	(jump as Dictionary)["map_id"] = String(_jump_map_ids[index])
+	_commit_mutation()
+	_rebuild_inspector()
+
+
+func _on_jump_pos_changed(value: float, axis: int) -> void:
+	# 跳转目标坐标实时应用，不进撤销历史（与组件位置一致）
+	if selected_node == null or not is_instance_valid(selected_node):
+		return
+	var jump: Variant = selected_node.comp_data.get("jump")
+	if jump == null:
+		return
+	(jump as Dictionary)["position"][axis] = value
+
+
+## 相机平滑飞往目标地图的指定游戏坐标
+func _goto_jump_target(jump: Dictionary) -> void:
+	var dim := _find_dim_by_id(String(jump.get("dimension_id", "")))
+	if dim.is_empty():
+		_set_status("跳转失败：目标维度不存在")
+		return
+	var map_id := String(jump.get("map_id", ""))
+	var map_data := {}
+	for m: Dictionary in dim.get("maps", []):
+		if String(m["id"]) == map_id:
+			map_data = m
+			break
+	if map_data.is_empty():
+		_set_status("跳转失败：目标地图不存在")
+		return
+	# 切换维度/地图并重建场景
+	var dims: Array = project_data.get("dimensions", [])
+	for i in dims.size():
+		if String((dims[i] as Dictionary)["id"]) == String(dim["id"]):
+			current_dim_index = i
+			break
+	current_map_id = map_id
+	_refresh_all()
+	var map_node := _current_map_node()
+	if map_node == null:
+		return
+	var local := _game_to_local(map_node, Geo.vec2(jump.get("position", [0.0, 0.0])))
+	_fly_camera_to(map_node.to_global(local))
+	_set_status("跳转至「%s」" % String(map_data.get("name", "")))
+
+
+## 游戏坐标 → 地图本地像素（含轴方向与 XY 互换）
+func _game_to_local(map_node: MapNode, game_pos: Vector2) -> Vector2:
+	var cs: Dictionary = map_node.map_data.get("coordinate_system", {})
+	var o: Array = cs.get("origin", [0.0, 0.0])
+	var s: Array = cs.get("step", [100.0, 100.0])
+	if not bool(cs.get("enabled", false)):
+		return game_pos  # 无坐标系统时按原始像素处理
+	var dirs := _axis_dirs(cs)
+	var d := Vector2(
+		dirs.x * game_pos.x * float(s[0]),
+		dirs.y * game_pos.y * float(s[1]))
+	if _axis_swapped(cs):
+		return Vector2(float(o[0]) + d.y, float(o[1]) + d.x)
+	return Vector2(float(o[0]) + d.x, float(o[1]) + d.y)
+
+
+func _fly_camera_to(world_pos: Vector2) -> void:
+	var tw := create_tween()
+	tw.tween_property(camera, "global_position", world_pos, 0.6) \
+		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+
+
+func _find_dim_by_id(dim_id: String) -> Dictionary:
+	for d: Dictionary in project_data.get("dimensions", []):
+		if String(d["id"]) == dim_id:
+			return d
+	return {}
 
 
 # ---------- 选择 ----------
@@ -973,6 +1478,8 @@ func _select_by_id(comp_id: String) -> void:
 			if String(comp_node.comp_data["id"]) == comp_id:
 				comp_node.selected = true
 				selected_node = comp_node
+				if comp_node.parent_map != null:
+					_focus_map(comp_node.parent_map.map_id())
 				break
 	_rebuild_inspector()
 
@@ -1003,7 +1510,7 @@ func _rebuild_inspector() -> void:
 		_build_region_inspector()
 	else:
 		_inspector_box.add_child(_hint_label(
-			"未选中对象\n\n选择工具下左键点击组件或区域进行编辑；\n先选工具再点画布可放置组件/填色。"))
+			"未选中对象\n\n选择工具下左键点击组件或区域进行编辑；\n点击地图背景可聚焦该地图（重叠时置顶）。"))
 
 
 func _build_component_inspector() -> void:
@@ -1060,6 +1567,67 @@ func _build_component_inspector() -> void:
 	add_sep_btn.text = "+ 添加分隔线"
 	add_sep_btn.pressed.connect(_add_separator)
 	_inspector_box.add_child(add_sep_btn)
+
+	_build_jump_editor(comp)
+
+
+func _build_jump_editor(comp: Dictionary) -> void:
+	_section_header_into(_inspector_box, "跳转")
+	var jump: Variant = comp.get("jump")
+	var jump_check := CheckBox.new()
+	jump_check.text = "启用跳转（通向另一张地图）"
+	jump_check.button_pressed = jump != null
+	jump_check.toggled.connect(_on_jump_toggled)
+	_inspector_box.add_child(jump_check)
+	if jump == null:
+		return
+	var j: Dictionary = jump
+
+	_jump_dim_ids.clear()
+	_inspector_box.add_child(_hint_label("目标维度"))
+	var dim_opt := OptionButton.new()
+	var jump_dim_idx := -1
+	for i in (project_data.get("dimensions", []) as Array).size():
+		var d: Dictionary = project_data["dimensions"][i]
+		_jump_dim_ids.append(String(d["id"]))
+		dim_opt.add_item(String(d.get("name", "维度")))
+		if String(d["id"]) == String(j.get("dimension_id", "")):
+			jump_dim_idx = i
+	dim_opt.select(jump_dim_idx)
+	dim_opt.item_selected.connect(_on_jump_dim_selected)
+	_inspector_box.add_child(dim_opt)
+
+	_jump_map_ids.clear()
+	_inspector_box.add_child(_hint_label("目标地图"))
+	var map_opt := OptionButton.new()
+	var jump_map_idx := -1
+	var target_dim := _find_dim_by_id(String(j.get("dimension_id", "")))
+	for i in (target_dim.get("maps", []) as Array).size():
+		var m: Dictionary = target_dim["maps"][i]
+		_jump_map_ids.append(String(m["id"]))
+		map_opt.add_item(String(m.get("name", "地图")))
+		if String(m["id"]) == String(j.get("map_id", "")):
+			jump_map_idx = i
+	map_opt.select(jump_map_idx)
+	map_opt.item_selected.connect(_on_jump_map_selected)
+	_inspector_box.add_child(map_opt)
+
+	_inspector_box.add_child(_hint_label("目标位置（目标地图的游戏坐标）"))
+	var pos_row := HBoxContainer.new()
+	var pos: Array = j.get("position", [0.0, 0.0])
+	for axis in 2:
+		var spin := SpinBox.new()
+		spin.min_value = -1000000.0
+		spin.max_value = 1000000.0
+		spin.value = float(pos[axis])
+		spin.value_changed.connect(_on_jump_pos_changed.bind(axis))
+		pos_row.add_child(spin)
+	_inspector_box.add_child(pos_row)
+
+	var goto_btn := Button.new()
+	goto_btn.text = "前往目标"
+	goto_btn.pressed.connect(_goto_jump_target.bind(j))
+	_inspector_box.add_child(goto_btn)
 
 
 func _build_region_inspector() -> void:
@@ -1198,7 +1766,7 @@ func _copy_selected() -> void:
 	copy["template_id"] = null
 	var pos: Array = copy["position"]
 	copy["position"] = [float(pos[0]) + 24.0, float(pos[1]) + 24.0]
-	_first_map_data()["components"].append(copy)
+	_current_map_data()["components"].append(copy)
 	_commit_mutation()
 	_refresh_all()
 	_select_by_id(String(copy["id"]))
@@ -1209,7 +1777,7 @@ func _delete_selected() -> void:
 	if selected_node != null:
 		var target_id := String(selected_node.comp_data["id"])
 		_begin_mutation("删除组件")
-		var comps: Array = _first_map_data()["components"]
+		var comps: Array = _current_map_data()["components"]
 		for i in comps.size():
 			if String(comps[i]["id"]) == target_id:
 				comps.remove_at(i)
@@ -1246,7 +1814,7 @@ func _delete_selected_region() -> void:
 		return
 	var target_id := String(selected_region["id"])
 	_begin_mutation("删除区域")
-	var regions: Array = _first_map_data()["regions"]
+	var regions: Array = _current_map_data()["regions"]
 	for i in regions.size():
 		if String(regions[i]["id"]) == target_id:
 			regions.remove_at(i)
@@ -1258,20 +1826,43 @@ func _delete_selected_region() -> void:
 
 # ---------- 撤销 / 重做 ----------
 
-func _begin_mutation(action_name: String) -> void:
-	_mutation_name = action_name
-	_snapshot_before = project_data.duplicate(true)
+## 提交前同步：把现场（含未走历史的改动，如坐标启停/实时位置）并入当前历史节点，
+## 保证撤销不会把这类改动一并回退
+func _begin_mutation(_action_name: String) -> void:
+	if _history_index >= 0 and _history_index < _history.size():
+		_history[_history_index] = project_data.duplicate(true)
 
 
+## 提交：把当前（已就地修改的）数据压入历史栈
 func _commit_mutation() -> void:
-	history.create_action(_mutation_name)
-	history.add_do_method(_apply_snapshot.bind(project_data.duplicate(true)))
-	history.add_undo_method(_apply_snapshot.bind(_snapshot_before))
-	history.commit_action()
-	_snapshot_before = {}
-	_mutation_name = ""
+	_history = _history.slice(0, _history_index + 1)
+	_history.append(project_data.duplicate(true))
+	_history_index = _history.size() - 1
 
 
+func has_undo() -> bool:
+	return _history_index > 0
+
+
+func has_redo() -> bool:
+	return _history_index < _history.size() - 1
+
+
+func _undo() -> void:
+	if not has_undo():
+		return
+	_history_index -= 1
+	_apply_snapshot(_history[_history_index].duplicate(true))
+
+
+func _redo() -> void:
+	if not has_redo():
+		return
+	_history_index += 1
+	_apply_snapshot(_history[_history_index].duplicate(true))
+
+
+## 仅撤销/重做路径使用：应用历史快照并整场重建
 func _apply_snapshot(snap: Dictionary) -> void:
 	project_data = snap
 	Store.save_project(project_id, project_data)
@@ -1290,8 +1881,6 @@ func _after_mutation() -> void:
 # ---------- 文件 ----------
 
 func _open_file_dialog(purpose: String) -> void:
-	if purpose == "icon_add" and selected_node == null:
-		return
 	_file_purpose = purpose
 	if _file_dialog == null:
 		_file_dialog = FileDialog.new()
@@ -1315,29 +1904,36 @@ func _on_file_selected(path: String) -> void:
 			if rel == "":
 				push_error("背景导入失败：%s" % path)
 				return
-			var map_data := _first_map_data()
+			var map_data := _current_map_data()
 			if map_data.is_empty():
 				return
 			map_data["background_image"] = rel
-			_first_map_node().set_background_image(rel)
+			_current_map_node().set_background_image(rel)
+		"dim_background":
+			var rel2 := Store.import_image(project_id, path)
+			if rel2 == "":
+				push_error("维度背景导入失败：%s" % path)
+				return
+			_current_dim_data()["background"]["image"] = rel2
+			_refresh_all()
 		"icon_add":
 			if selected_node == null:
 				return
-			var rel2 := Store.import_image(project_id, path)
-			if rel2 == "":
-				push_error("图标导入失败：%s" % path)
-				return
-			_begin_mutation("添加图标")
-			selected_node.comp_data["icons"].append(Store.new_icon_item(rel2))
-			_commit_mutation()
-			_after_mutation()
-		"icon_replace":
 			var rel3 := Store.import_image(project_id, path)
 			if rel3 == "":
 				push_error("图标导入失败：%s" % path)
 				return
+			_begin_mutation("添加图标")
+			selected_node.comp_data["icons"].append(Store.new_icon_item(rel3))
+			_commit_mutation()
+			_after_mutation()
+		"icon_replace":
+			var rel4 := Store.import_image(project_id, path)
+			if rel4 == "":
+				push_error("图标导入失败：%s" % path)
+				return
 			_begin_mutation("更换图标")
-			_icon_replace_comp["icons"][_icon_replace_index]["path"] = rel3
+			_icon_replace_comp["icons"][_icon_replace_index]["path"] = rel4
 			_commit_mutation()
 			_after_mutation()
 
@@ -1358,20 +1954,38 @@ func _back_to_menu() -> void:
 
 # ---------- 数据访问 ----------
 
-func _first_map_data() -> Dictionary:
+func _current_dim_data() -> Dictionary:
 	var dims: Array = project_data.get("dimensions", [])
 	if dims.is_empty():
 		return {}
-	var maps: Array = dims[0].get("maps", [])
-	if maps.is_empty():
+	if current_dim_index < 0 or current_dim_index >= dims.size():
+		current_dim_index = 0
+	return dims[current_dim_index]
+
+
+func _current_map_data() -> Dictionary:
+	var dim := _current_dim_data()
+	if dim.is_empty():
 		return {}
-	return maps[0]
+	var maps: Array = dim.get("maps", [])
+	for m: Dictionary in maps:
+		if String(m["id"]) == current_map_id:
+			return m
+	if not maps.is_empty():
+		current_map_id = String((maps[0] as Dictionary)["id"])
+		return maps[0]
+	current_map_id = ""
+	return {}
 
 
-func _first_map_node() -> MapNode:
+func _current_map_node() -> MapNode:
+	var map_id := current_map_id
+	for node in map_nodes:
+		if node.map_id() == map_id:
+			return node
 	return map_nodes[0] if not map_nodes.is_empty() else null
 
 
 func _region_layer() -> RegionLayer:
-	var map_node := _first_map_node()
+	var map_node := _current_map_node()
 	return map_node.region_layer if map_node != null else null

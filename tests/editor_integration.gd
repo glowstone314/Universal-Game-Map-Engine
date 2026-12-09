@@ -42,7 +42,7 @@ func _run() -> void:
 	await get_tree().process_frame
 
 	# 1. 地图节点与图层
-	var map_node: MapNode = editor._first_map_node()
+	var map_node: MapNode = editor._current_map_node()
 	_check(map_node != null, "MapNode 存在")
 	_check(map_node.coord_overlay != null and map_node.coord_overlay.is_inside_tree(), "CoordOverlay 已挂载")
 	_check(map_node.region_layer != null and map_node.region_layer.is_inside_tree(), "RegionLayer 已挂载")
@@ -82,23 +82,23 @@ func _run() -> void:
 	editor._rect_corner = Vector2.ZERO
 	editor._rect_has_corner = true
 	editor._finish_rect(Vector2(100.0, 100.0))
-	var regions: Array = editor._first_map_data()["regions"]
+	var regions: Array = editor._current_map_data()["regions"]
 	_check(regions.size() == 1, "矩形区域已创建")
 	_check(not editor._region_layer().region_at(Vector2(50.0, 50.0)).is_empty(), "区域内命中")
 	_check(editor._region_layer().region_at(Vector2(150.0, 50.0)).is_empty(), "区域外未命中")
-	_check(editor.history.has_undo(), "区域创建进入撤销历史")
-	editor.history.undo()
+	_check(editor.has_undo(), "区域创建进入撤销历史")
+	editor._undo()
 	await get_tree().process_frame
-	var map_node2: MapNode = editor._first_map_node()
-	_check(editor._first_map_data()["regions"].is_empty(), "撤销后区域为空")
+	var map_node2: MapNode = editor._current_map_node()
+	_check(editor._current_map_data()["regions"].is_empty(), "撤销后区域为空")
 	_check(map_node2.coord_overlay.enabled == true, "撤销/重建后坐标系统仍启用")
-	editor.history.redo()
+	editor._redo()
 	await get_tree().process_frame
-	_check(editor._first_map_data()["regions"].size() == 1, "重做后区域恢复")
+	_check(editor._current_map_data()["regions"].size() == 1, "重做后区域恢复")
 
 	# 5. 组件放置 + 模板放置
 	editor._place_component_from_pending(Vector2(30.0, 40.0))
-	var comps: Array = editor._first_map_data()["components"]
+	var comps: Array = editor._current_map_data()["components"]
 	_check(comps.size() == 1, "组件已放置")
 	_check(editor.selected_node != null, "放置后自动选中")
 	_check(editor.active_tool == editor.Tool.SELECT, "放置后回到选择工具")
@@ -113,76 +113,146 @@ func _run() -> void:
 	editor._on_place_template(0)
 	_check(editor.active_tool == editor.Tool.PLACE and not editor._pending_template.is_empty(), "点击模板进入放置模式")
 	editor._place_component_from_pending(Vector2(60.0, 20.0))
-	_check(editor._first_map_data()["components"].size() == 2, "模板放置生成第二个组件")
-	_check((editor._first_map_data()["components"][1] as Dictionary)["texts"].size() == 1,
+	_check(editor._current_map_data()["components"].size() == 2, "模板放置生成第二个组件")
+	_check((editor._current_map_data()["components"][1] as Dictionary)["texts"].size() == 1,
 		"模板实例保留了文本内容")
 
 	# 6. 坐标标定：原点(0,0) + 标定点 → 两点计算步长
 	editor._set_tool(editor.Tool.CALIBRATE)
 	_check(editor.active_tool == editor.Tool.CALIBRATE, "标定工具已激活")
 	editor._add_calibration_point(Vector2(200.0, 100.0), Vector2(2.0, 1.0))
-	var cs2: Dictionary = editor._first_map_data()["coordinate_system"]
+	var cs2: Dictionary = editor._current_map_data()["coordinate_system"]
 	_check(absf(float(cs2["step"][0]) - 100.0) < 0.001 and absf(float(cs2["step"][1]) - 100.0) < 0.001,
 		"标定(2,1)@像素(200,100) → 步长(100,100)，实际 %s" % str(cs2["step"]))
 	_check(float(editor._coord_spins["step_0"].value) == 100.0, "步长 SpinBox 同步更新")
-	_check(editor._first_map_node().coord_overlay.calib_points.size() == 1, "标定点进入 overlay 绘制")
+	_check(editor._current_map_node().coord_overlay.calib_points.size() == 1, "标定点进入 overlay 绘制")
 	# 轴分量游戏坐标为 0：该轴步长不变
 	editor._add_calibration_point(Vector2(300.0, 100.0), Vector2(3.0, 0.0))
-	var cs3: Dictionary = editor._first_map_data()["coordinate_system"]
+	var cs3: Dictionary = editor._current_map_data()["coordinate_system"]
 	_check(absf(float(cs3["step"][0]) - 100.0) < 0.001 and absf(float(cs3["step"][1]) - 100.0) < 0.001,
 		"Y 轴游戏坐标为 0 时 Y 步长保持不变")
 	# 新标定点覆盖
 	editor._add_calibration_point(Vector2(400.0, 300.0), Vector2(4.0, 3.0))
-	var cs4: Dictionary = editor._first_map_data()["coordinate_system"]
+	var cs4: Dictionary = editor._current_map_data()["coordinate_system"]
 	_check(absf(float(cs4["step"][0]) - 100.0) < 0.001 and absf(float(cs4["step"][1]) - 100.0) < 0.001,
 		"标定(4,3)@像素(400,300) → 步长仍(100,100)")
 	# 删除最新点 → 回退上一标定；清空 → 步长保持
 	editor._on_del_calibration_point(2)
-	var cs5: Dictionary = editor._first_map_data()["coordinate_system"]
+	var cs5: Dictionary = editor._current_map_data()["coordinate_system"]
 	_check(absf(float(cs5["step"][0]) - 100.0) < 0.001, "删除最新标定点后回退到上一标定")
-	_check(editor._first_map_node().coord_overlay.calib_points.size() == 2, "overlay 标定点同步删除")
+	_check(editor._current_map_node().coord_overlay.calib_points.size() == 2, "overlay 标定点同步删除")
 	editor._on_del_calibration_point(0)
 	editor._on_del_calibration_point(0)
-	var cs6: Dictionary = editor._first_map_data()["coordinate_system"]
+	var cs6: Dictionary = editor._current_map_data()["coordinate_system"]
 	_check((cs6.get("calibration_points", []) as Array).is_empty(), "标定点已清空")
 	_check(absf(float(cs6["step"][0]) - 100.0) < 0.001, "清空后步长保持最后一次标定值")
 
 	# 7. 轴方向：Y 反向（Y 轴向上，适配游戏世界坐标）
 	editor._on_axis_toggled(true, "y")
-	var cs7: Dictionary = editor._first_map_data()["coordinate_system"]
+	var cs7: Dictionary = editor._current_map_data()["coordinate_system"]
 	_check(int(cs7["axis"]["y"]) == -1 and int(cs7["axis"]["x"]) == 1, "Y 轴已反向，X 轴不变")
-	editor._update_coord_readout(editor._first_map_node().to_global(Vector2(150.0, 50.0)))
+	editor._update_coord_readout(editor._current_map_node().to_global(Vector2(150.0, 50.0)))
 	var st7: Label = editor._status_label
 	_check(st7.text.contains("1.5") and st7.text.contains("-0.5"),
 		"Y 反向后读数(1.5, -0.5)（像素 y=50 在原点下方 → 游戏坐标为负），实际: %s" % st7.text)
 	# Y 反向下标定：原点下方的点（像素 y+）游戏 y 为负 → 步长仍应为正
 	editor._add_calibration_point(Vector2(200.0, 200.0), Vector2(2.0, -2.0))
-	var cs8: Dictionary = editor._first_map_data()["coordinate_system"]
+	var cs8: Dictionary = editor._current_map_data()["coordinate_system"]
 	_check(absf(float(cs8["step"][0]) - 100.0) < 0.001 and absf(float(cs8["step"][1]) - 100.0) < 0.001,
 		"Y 反向下标定(2,-2)@像素(200,200) → 步长(100,100)")
 	# 恢复默认方向
 	editor._on_axis_toggled(false, "y")
-	_check(int(editor._first_map_data()["coordinate_system"]["axis"]["y"]) == 1, "Y 轴恢复默认向下")
+	_check(int(editor._current_map_data()["coordinate_system"]["axis"]["y"]) == 1, "Y 轴恢复默认向下")
 
 	# 8. XY 互换：游戏 X 沿屏幕纵向、游戏 Y 沿屏幕横向
 	editor._on_axis_swap_toggled(true)
-	var cs9: Dictionary = editor._first_map_data()["coordinate_system"]
+	var cs9: Dictionary = editor._current_map_data()["coordinate_system"]
 	_check(editor._axis_swapped(cs9), "XY 互换已开启")
-	editor._update_coord_readout(editor._first_map_node().to_global(Vector2(150.0, 50.0)))
+	editor._update_coord_readout(editor._current_map_node().to_global(Vector2(150.0, 50.0)))
 	var st9: Label = editor._status_label
 	_check(st9.text.contains("0.5") and st9.text.contains("1.5"),
 		"互换后读数(0.5, 1.5)（X 取纵向分量 50/100，Y 取横向分量 150/100），实际: %s" % st9.text)
 	# 互换下标定：步长 X 由纵向像素差算，步长 Y 由横向像素差算
 	editor._add_calibration_point(Vector2(200.0, 300.0), Vector2(2.0, 3.0))
-	var cs10: Dictionary = editor._first_map_data()["coordinate_system"]
+	var cs10: Dictionary = editor._current_map_data()["coordinate_system"]
 	_check(absf(float(cs10["step"][0]) - 150.0) < 0.001,
 		"互换标定(2,3)@像素(200,300) → 步长X=300/2=150")
 	_check(absf(float(cs10["step"][1]) - 200.0 / 3.0) < 0.001,
 		"互换标定 → 步长Y=200/3≈66.7")
 	# 关闭互换
 	editor._on_axis_swap_toggled(false)
-	_check(not editor._axis_swapped(editor._first_map_data()["coordinate_system"]), "XY 互换已关闭")
+	_check(not editor._axis_swapped(editor._current_map_data()["coordinate_system"]), "XY 互换已关闭")
 	editor._on_del_calibration_point(0)
+
+	# 9. M3：多地图 —— 新建/聚焦/重命名/变换
+	var map1_id: String = editor.current_map_id
+	editor._on_add_map()
+	await get_tree().process_frame
+	var dim1: Dictionary = editor._current_dim_data()
+	_check((dim1["maps"] as Array).size() == 2, "新建地图后维度含 2 张地图")
+	_check(editor.current_map_id != map1_id and editor.current_map_id != "", "新建地图自动聚焦")
+	_check(editor._current_map_node().z_index == editor.FOCUSED_Z, "聚焦地图 z_index 置顶")
+	var map2_id: String = editor.current_map_id
+	editor._rename_kind = "map"
+	editor._rename_input.text = "暗影森林"
+	editor._on_rename_confirmed()
+	_check(String(editor._current_map_data()["name"]) == "暗影森林", "地图重命名生效")
+	# 地图变换实时应用
+	editor._map_pos_x.set_value_no_signal(500.0)
+	editor._map_pos_y.set_value_no_signal(300.0)
+	editor._on_map_transform_changed(0.0)
+	_check(editor._current_map_node().position == Vector2(500.0, 300.0), "地图变换实时应用到节点")
+	_check(float((editor._current_map_data()["transform"]["position"] as Array)[0]) == 500.0,
+		"地图变换写入数据")
+	# 在新地图放一个组件；随后选中它应自动聚焦回地图 2
+	editor._place_component_from_pending(Vector2(40.0, 40.0))
+	var comp2_id: String = String(editor.selected_node.comp_data["id"])
+	editor._focus_map(map1_id)
+	_check(editor.current_map_id == map1_id, "聚焦切回地图 1")
+	editor._select_by_id(comp2_id)
+	_check(editor.current_map_id == map2_id, "选中其他地图的组件自动聚焦其所属地图")
+
+	# 10. M3：多维度 + 跳转组件
+	editor._on_add_dimension()
+	await get_tree().process_frame
+	_check(editor.project_data["dimensions"].size() == 2, "新建维度后项目含 2 个维度")
+	var dim2_id: String = String(editor._current_dim_data()["id"])
+	var dim2_map_id: String = editor.current_map_id
+	# 回到维度 1 的地图 2，给组件启用跳转并指向维度 2 的地图 (3,5)
+	editor._on_dim_selected(0)
+	await get_tree().process_frame
+	editor._focus_map(map2_id)
+	editor._select_by_id(comp2_id)
+	editor._on_jump_toggled(true)
+	var jump: Dictionary = editor.selected_node.comp_data["jump"]
+	_check(jump != null, "启用跳转生成 jump 数据")
+	editor._begin_mutation("修改跳转目标")
+	jump["dimension_id"] = dim2_id
+	jump["map_id"] = dim2_map_id
+	jump["position"] = [3.0, 5.0]
+	editor._commit_mutation()
+	# 前往目标：切到维度 2；给目标地图启用坐标系统后，相机应飞往游戏坐标 (3,5) 对应的世界位置
+	editor._goto_jump_target(jump)
+	await get_tree().process_frame
+	editor._on_coord_enabled(true)  # 目标地图 origin(0,0) step(100,100) → (3,5) = 本地 (300,500)
+	editor._goto_jump_target(jump)
+	await get_tree().create_timer(0.9).timeout
+	_check(editor.current_map_id == dim2_map_id, "跳转后当前地图为目标地图")
+	_check(String(editor._current_dim_data()["id"]) == dim2_id, "跳转后当前维度为目标维度")
+	var target_node: MapNode = editor._current_map_node()
+	var expect_world: Vector2 = target_node.to_global(Vector2(300.0, 500.0))
+	_check(editor.camera.global_position.distance_to(expect_world) < 5.0,
+		"相机已飞抵目标位置 %s（期望 %s）" % [editor.camera.global_position, expect_world])
+	# 删除目标地图 → 指向它的跳转被清空
+	editor._delete_map_id = dim2_map_id
+	editor._on_delete_map_confirmed()
+	var jump_alive := false
+	for d: Dictionary in editor.project_data["dimensions"]:
+		for m: Dictionary in d["maps"]:
+			for c: Dictionary in m["components"]:
+				if String(c["id"]) == comp2_id:
+					jump_alive = (c.get("jump") != null)
+	_check(not jump_alive, "删除目标地图后指向它的跳转被清空")
 
 	# 清理
 	store.delete_project(pid)

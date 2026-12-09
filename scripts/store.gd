@@ -212,30 +212,38 @@ func import_image(project_id: String, src_abs_path: String) -> String:
 
 func _default_data(id: String, project_name: String) -> Dictionary:
 	var dim_id := gen_id("dim")
-	var map_id := gen_id("map")
 	return {
 		"version": FORMAT_VERSION,
 		"meta": {"id": id, "name": project_name, "created_at": now(), "modified_at": now()},
 		"templates": [],
-		"dimensions": [{
-			"id": dim_id,
-			"name": "主维度",
-			"background": {"image": "", "color": "#1c1c26"},
-			"maps": [{
-				"id": map_id,
-				"name": "地图 1",
-				"background_image": "",
-				"transform": {"position": [0.0, 0.0], "rotation": 0.0, "scale": 1.0},
-				"coordinate_system": {
-					"enabled": false,
-					"origin": [0.0, 0.0],
-					"step": [100.0, 100.0],
-					"axis": {"x": 1, "y": 1, "swapped": false},  # 1=右/下，-1=左/上；swapped=X/Y 互换
-				},
-				"regions": [],
-				"components": [],
-			}],
-		}],
+		"dimensions": [_new_dimension(dim_id, "主维度")],
+	}
+
+
+## 新地图数据（供项目默认结构与运行时"新建地图"共用）
+func new_map_data(map_name: String, pos: Vector2) -> Dictionary:
+	return {
+		"id": gen_id("map"),
+		"name": map_name,
+		"background_image": "",
+		"transform": {"position": [pos.x, pos.y], "rotation": 0.0, "scale": 1.0},
+		"coordinate_system": {
+			"enabled": false,
+			"origin": [0.0, 0.0],
+			"step": [100.0, 100.0],
+			"axis": {"x": 1, "y": 1, "swapped": false},  # 1=右/下，-1=左/上；swapped=X/Y 互换
+		},
+		"regions": [],
+		"components": [],
+	}
+
+
+func _new_dimension(dim_id: String, dim_name: String) -> Dictionary:
+	return {
+		"id": dim_id,
+		"name": dim_name,
+		"background": {"image": "", "color": "#1c1c26"},
+		"maps": [new_map_data("地图 1", Vector2.ZERO)],
 	}
 
 

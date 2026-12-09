@@ -5,6 +5,7 @@ extends Node2D
 
 var comp_data: Dictionary
 var project_id := ""
+var parent_map: MapNode = null  # 所属地图节点，用于点击聚焦/跨地图选择
 
 var selected := false:
 	set(value):
@@ -85,6 +86,12 @@ func _center_labels() -> void:
 
 
 func _draw() -> void:
+	# 跳转组件标识：绿色圆环 + 出口箭头
+	if comp_data.get("jump") != null:
+		var green := Color(0.3, 0.9, 0.5, 0.9)
+		draw_arc(Vector2.ZERO, 20.0, 0.0, TAU, 32, green, 2.0, true)
+		draw_colored_polygon(
+			PackedVector2Array([Vector2(16.0, -4.0), Vector2(28.0, 0.0), Vector2(16.0, 4.0)]), green)
 	if selected:
 		draw_arc(Vector2.ZERO, 28.0, 0.0, TAU, 40, Color(0.4, 0.8, 1.0, 0.9), 2.0, true)
 		draw_circle(Vector2.ZERO, 3.0, Color(0.4, 0.8, 1.0, 0.9))

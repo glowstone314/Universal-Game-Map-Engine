@@ -102,6 +102,7 @@ func rebuild_components() -> void:
 	var comps: Array = map_data.get("components", [])
 	for comp_data: Dictionary in comps:
 		var node := ComponentNode.new()
+		node.parent_map = self
 		_component_layer.add_child(node)
 		node.setup(comp_data, project_id)
 		component_nodes.append(node)
@@ -110,3 +111,7 @@ func rebuild_components() -> void:
 ## 地图中心的世界坐标（用于打开时把视图对准地图）
 func center_world() -> Vector2:
 	return to_global(bg_size * 0.5)
+
+
+func map_id() -> String:
+	return String(map_data.get("id", ""))
