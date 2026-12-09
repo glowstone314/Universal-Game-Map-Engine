@@ -147,6 +147,23 @@ func _run() -> void:
 	_check((cs6.get("calibration_points", []) as Array).is_empty(), "标定点已清空")
 	_check(absf(float(cs6["step"][0]) - 100.0) < 0.001, "清空后步长保持最后一次标定值")
 
+	# 7. 轴方向：Y 反向（Y 轴向上，适配游戏世界坐标）
+	editor._on_axis_toggled(true, "y")
+	var cs7: Dictionary = editor._first_map_data()["coordinate_system"]
+	_check(int(cs7["axis"]["y"]) == -1 and int(cs7["axis"]["x"]) == 1, "Y 轴已反向，X 轴不变")
+	editor._update_coord_readout(editor._first_map_node().to_global(Vector2(150.0, 50.0)))
+	var st7: Label = editor._status_label
+	_check(st7.text.contains("1.5") and st7.text.contains("-0.5"),
+		"Y 反向后读数(1.5, -0.5)（像素 y=50 在原点下方 → 游戏坐标为负），实际: %s" % st7.text)
+	# Y 反向下标定：原点下方的点（像素 y+）游戏 y 为负 → 步长仍应为正
+	editor._add_calibration_point(Vector2(200.0, 200.0), Vector2(2.0, -2.0))
+	var cs8: Dictionary = editor._first_map_data()["coordinate_system"]
+	_check(absf(float(cs8["step"][0]) - 100.0) < 0.001 and absf(float(cs8["step"][1]) - 100.0) < 0.001,
+		"Y 反向下标定(2,-2)@像素(200,200) → 步长(100,100)")
+	# 恢复默认方向
+	editor._on_axis_toggled(false, "y")
+	_check(int(editor._first_map_data()["coordinate_system"]["axis"]["y"]) == 1, "Y 轴恢复默认向下")
+
 	# 清理
 	store.delete_project(pid)
 	if failures == 0:

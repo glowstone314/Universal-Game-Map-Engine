@@ -49,6 +49,8 @@ var _calib_gy: SpinBox
 var _calib_pending_pixel := Vector2.ZERO
 var _calib_box: VBoxContainer
 var _coord_spins := {}  # "origin_0"/"step_1"/... → SpinBox
+var _axis_x_check: CheckBox
+var _axis_y_check: CheckBox
 var _file_dialog: FileDialog
 
 var _view_initialized := false
@@ -271,6 +273,22 @@ func _build_left_panel() -> void:
 
 	_add_coord_row(left_box, "原点", cs.get("origin", [0.0, 0.0]), "origin")
 	_add_coord_row(left_box, "步长", cs.get("step", [100.0, 100.0]), "step")
+
+	# 轴方向
+	var axis_row := HBoxContainer.new()
+	axis_row.add_theme_constant_override("separation", 8)
+	_axis_x_check = CheckBox.new()
+	_axis_x_check.text = "X 反向(左)"
+	_axis_x_check.tooltip_text = "勾选后 X 轴正方向朝左（默认朝右）"
+	_axis_x_check.toggled.connect(_on_axis_toggled.bind("x"))
+	axis_row.add_child(_axis_x_check)
+	_axis_y_check = CheckBox.new()
+	_axis_y_check.text = "Y 反向(上)"
+	_axis_y_check.tooltip_text = "勾选后 Y 轴正方向朝上（默认朝下），适配 Y 轴向上的游戏世界"
+	_axis_y_check.toggled.connect(_on_axis_toggled.bind("y"))
+	axis_row.add_child(_axis_y_check)
+	left_box.add_child(axis_row)
+	_sync_axis_checks(cs)
 
 	# 标定点列表
 	var calib_hint := Label.new()
@@ -552,6 +570,34 @@ func _on_coord_value_changed(value: float, key: String) -> void:
 
 # ---------- 坐标标定 ----------
 
+## 轴方向：返回 (dir_x, dir_y)，1=右/下，-1=左/上
+func _axis_dirs(cs: Dictionary) -> Vector2i:
+	var ax: Dictionary = cs.get("axis", {"x": 1, "y": 1})
+	return Vector2i(int(ax.get("x", 1)), int(ax.get("y", 1)))
+
+
+func _sync_axis_checks(cs: Dictionary) -> void:
+	if _axis_x_check == null or _axis_y_check == null:
+		return
+	var dirs := _axis_dirs(cs)
+	_axis_x_check.set_pressed_no_signal(dirs.x < 0)
+	_axis_y_check.set_pressed_no_signal(dirs.y < 0)
+
+
+func _on_axis_toggled(inverted: bool, axis: String) -> void:
+	var map_node := _first_map_node()
+	if map_node == null:
+		return
+	var cs: Dictionary = map_node.map_data["coordinate_system"]
+	if not cs.has("axis"):
+		cs["axis"] = {"x": 1, "y": 1}
+	cs["axis"][axis] = -1 if inverted else 1
+	map_node.coord_overlay.configure(cs, map_node.bg_size)
+	var dirs := _axis_dirs(cs)
+	_set_status("轴方向：+X 朝%s，+Y 朝%s（原点旁有方向箭头）" %
+		["右" if dirs.x > 0 else "左", "下" if dirs.y > 0 else "上"])
+
+
 func _on_calib_confirmed() -> void:
 	_add_calibration_point(_calib_pending_pixel, Vector2(_calib_gx.value, _calib_gy.value))
 
@@ -597,17 +643,18 @@ func _recalculate_step() -> void:
 	var pts: Array = cs.get("calibration_points", [])
 	if pts.is_empty():
 		return
-	# 两点定步长：原点像素(游戏坐标 0,0) 与最新标定点
+	# 两点定步长：原点像素(游戏坐标 0,0) 与最新标定点；含轴方向
 	var p: Dictionary = pts[pts.size() - 1]
 	var o: Array = cs.get("origin", [0.0, 0.0])
 	var s: Array = cs.get("step", [100.0, 100.0])
+	var dirs := _axis_dirs(cs)
 	var g := Geo.vec2(p.get("game", [0.0, 0.0]))
 	var px := Geo.vec2(p.get("pixel", [0.0, 0.0]))
 	var new_step := Vector2(float(s[0]), float(s[1]))
 	if absf(g.x) > 0.0001:
-		new_step.x = (px.x - float(o[0])) / g.x
+		new_step.x = dirs.x * (px.x - float(o[0])) / g.x
 	if absf(g.y) > 0.0001:
-		new_step.y = (px.y - float(o[1])) / g.y
+		new_step.y = dirs.y * (px.y - float(o[1])) / g.y
 	cs["step"] = [new_step.x, new_step.y]
 	_refresh_coord_ui(map_node, cs)
 	_set_status("标定完成：步长 = (%0.1f, %0.1f) px/单位" % [new_step.x, new_step.y])
@@ -618,6 +665,7 @@ func _refresh_coord_ui(map_node: MapNode, cs: Dictionary) -> void:
 		var parts := key.split("_")
 		var arr: Array = cs.get(parts[0], [0.0, 0.0])
 		(_coord_spins[key] as SpinBox).set_value_no_signal(float(arr[int(parts[1])]))
+	_sync_axis_checks(cs)
 	map_node.coord_overlay.configure(cs, map_node.bg_size)
 
 
@@ -752,8 +800,9 @@ func _update_coord_readout(world_pos: Vector2) -> void:
 	var s: Array = cs.get("step", [100.0, 100.0])
 	if float(s[0]) <= 0.0 or float(s[1]) <= 0.0:
 		return
-	var lx := (local.x - float(o[0])) / float(s[0])
-	var ly := (local.y - float(o[1])) / float(s[1])
+	var dirs := _axis_dirs(cs)
+	var lx := dirs.x * (local.x - float(o[0])) / float(s[0])
+	var ly := dirs.y * (local.y - float(o[1])) / float(s[1])
 	_set_status("坐标：(%0.1f, %0.1f)" % [lx, ly])
 
 

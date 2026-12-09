@@ -8,10 +8,14 @@ var origin := Vector2.ZERO
 var step := Vector2(100.0, 100.0)
 var bg_size := Vector2.ZERO
 var calib_points: Array = []  # 标定点 [{pixel, game}, ...]
+var dir_x := 1  # 轴方向：1=右  -1=左
+var dir_y := 1  # 轴方向：1=下  -1=上
 
 const GRID_COLOR := Color(1.0, 1.0, 1.0, 0.25)
 const GRID_WIDTH := 1.5
 const ORIGIN_COLOR := Color(1.0, 0.9, 0.3, 0.9)
+const AXIS_X_COLOR := Color(0.4, 0.8, 1.0, 0.9)
+const AXIS_Y_COLOR := Color(0.5, 1.0, 0.5, 0.9)
 
 
 func configure(cs: Dictionary, map_bg_size: Vector2) -> void:
@@ -22,6 +26,9 @@ func configure(cs: Dictionary, map_bg_size: Vector2) -> void:
 	step = Vector2(maxf(float(s[0]), 1.0), maxf(float(s[1]), 1.0))
 	bg_size = map_bg_size
 	calib_points = cs.get("calibration_points", [])
+	var ax: Dictionary = cs.get("axis", {"x": 1, "y": 1})
+	dir_x = int(ax.get("x", 1))
+	dir_y = int(ax.get("y", 1))
 	queue_redraw()
 
 
@@ -44,6 +51,9 @@ func _draw() -> void:
 		draw_line(origin + Vector2(-14, 0), origin + Vector2(14, 0), ORIGIN_COLOR, 2.0, true)
 		draw_line(origin + Vector2(0, -14), origin + Vector2(0, 14), ORIGIN_COLOR, 2.0, true)
 		draw_arc(origin, 6.0, 0.0, TAU, 24, ORIGIN_COLOR, 1.5, true)
+	# 轴方向箭头（+X / +Y 指向）
+	_draw_axis_arrow(origin, Vector2(dir_x, 0.0), AXIS_X_COLOR, "+X")
+	_draw_axis_arrow(origin, Vector2(0.0, dir_y), AXIS_Y_COLOR, "+Y")
 	# 标定点：圆圈 + 游戏坐标文字
 	for i in calib_points.size():
 		var p: Dictionary = calib_points[i]
@@ -54,3 +64,14 @@ func _draw() -> void:
 		draw_string(ThemeDB.fallback_font, px + Vector2(14.0, -10.0),
 			"P%d (%0.1f, %0.1f)" % [i + 1, g.x, g.y],
 			HORIZONTAL_ALIGNMENT_LEFT, -1, 13, ORIGIN_COLOR)
+
+
+## 从 origin 画一条指向 dir 的带箭头短轴，并标注轴名
+func _draw_axis_arrow(from: Vector2, dir: Vector2, color: Color, axis_name: String) -> void:
+	var tip := from + dir * 28.0
+	draw_line(from, tip, color, 2.0, true)
+	var side := Vector2(dir.y, -dir.x)  # 垂直方向
+	draw_line(tip, tip - dir * 8.0 + side * 5.0, color, 2.0, true)
+	draw_line(tip, tip - dir * 8.0 - side * 5.0, color, 2.0, true)
+	draw_string(ThemeDB.fallback_font, tip + dir * 4.0 + Vector2(2.0, 4.0),
+		axis_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, color)

@@ -226,7 +226,12 @@ func _default_data(id: String, project_name: String) -> Dictionary:
 				"name": "地图 1",
 				"background_image": "",
 				"transform": {"position": [0.0, 0.0], "rotation": 0.0, "scale": 1.0},
-				"coordinate_system": {"enabled": false, "origin": [0.0, 0.0], "step": [100.0, 100.0]},
+				"coordinate_system": {
+					"enabled": false,
+					"origin": [0.0, 0.0],
+					"step": [100.0, 100.0],
+					"axis": {"x": 1, "y": 1},  # 1=右/下，-1=左/上（游戏内轴方向）
+				},
 				"regions": [],
 				"components": [],
 			}],
