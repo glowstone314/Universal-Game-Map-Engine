@@ -10,10 +10,13 @@ var map_data: Dictionary
 var project_id := ""
 var component_nodes: Array[ComponentNode] = []
 var bg_size := PLACEHOLDER_SIZE
+var bg_image: Image = null  # 保留原始像素，供吸管取色
 
 var _background: Sprite2D
 var _placeholder: Polygon2D
 var _component_layer: Node2D
+var region_layer: RegionLayer
+var coord_overlay: CoordOverlay
 
 
 func setup(data: Dictionary, owner_project_id: String) -> void:
@@ -44,12 +47,30 @@ func setup(data: Dictionary, owner_project_id: String) -> void:
 	_component_layer.name = "ComponentLayer"
 	add_child(_component_layer)
 
+	region_layer = RegionLayer.new()
+	region_layer.name = "RegionLayer"
+	add_child(region_layer)
+	region_layer.setup(data.get("regions", []))
+
+	coord_overlay = CoordOverlay.new()
+	coord_overlay.name = "CoordOverlay"
+	add_child(coord_overlay)
+	coord_overlay.configure(data.get("coordinate_system", {}), PLACEHOLDER_SIZE)
+
 	var img_path := String(data.get("background_image", ""))
 	if img_path != "":
-		_background.texture = Store.load_texture_from_project(project_id, img_path)
+		_load_background(img_path)
+
+
+func _load_background(rel_path: String) -> void:
+	_background.texture = Store.load_texture_from_project(project_id, rel_path)
 	_placeholder.visible = _background.texture == null
 	if _background.texture != null:
 		bg_size = Vector2(_background.texture.get_size())
+		coord_overlay.configure(map_data.get("coordinate_system", {}), bg_size)
+		# 保留原始 Image 供吸管取像素
+		var abs := ProjectSettings.globalize_path("%s/%s" % [Store.project_dir(project_id), rel_path])
+		bg_image = Image.load_from_file(abs)
 
 
 func set_background_image(rel_path: String) -> void:
@@ -58,11 +79,20 @@ func set_background_image(rel_path: String) -> void:
 		_background.texture = null
 		_placeholder.visible = true
 		bg_size = PLACEHOLDER_SIZE
+		bg_image = null
+		coord_overlay.configure(map_data.get("coordinate_system", {}), bg_size)
 		return
-	_background.texture = Store.load_texture_from_project(project_id, rel_path)
-	_placeholder.visible = _background.texture == null
-	if _background.texture != null:
-		bg_size = Vector2(_background.texture.get_size())
+	_load_background(rel_path)
+
+
+## 吸管：取背景图某像素颜色；越界或无图返回 Color.TRANSPARENT
+func sample_pixel(local_pos: Vector2) -> Color:
+	if bg_image == null:
+		return Color.TRANSPARENT
+	var px := Vector2i(local_pos.floor())
+	if px.x < 0 or px.y < 0 or px.x >= bg_image.get_width() or px.y >= bg_image.get_height():
+		return Color.TRANSPARENT
+	return bg_image.get_pixelv(px)
 
 
 func rebuild_components() -> void:

@@ -142,6 +142,36 @@ func new_component(pos: Vector2) -> Dictionary:
 	}
 
 
+## 模板 = 一份组件数据 + 名字，项目级共享
+func new_template(comp_data: Dictionary, template_name: String) -> Dictionary:
+	var tpl: Dictionary = comp_data.duplicate(true)
+	tpl["name"] = template_name
+	tpl["id"] = gen_id("cmp")
+	tpl["template_id"] = null
+	tpl["jump"] = null
+	return tpl
+
+
+## 从模板实例化组件：新 id、落到指定位置，其余内容复制
+func component_from_template(template_data: Dictionary, pos: Vector2) -> Dictionary:
+	var comp: Dictionary = template_data.duplicate(true)
+	comp.erase("name")
+	comp["id"] = gen_id("cmp")
+	comp["template_id"] = null
+	comp["position"] = [pos.x, pos.y]
+	return comp
+
+
+func new_region(kind: String, data: Dictionary, color: Color, tag: String) -> Dictionary:
+	return {
+		"id": gen_id("reg"),
+		"kind": kind,  # "rect" / "polygon" / "brush"
+		"color": color.to_html(false),
+		"tag": tag,
+		"data": data,
+	}
+
+
 # ---------- 资源 ----------
 
 ## 从项目 assets 加载图片为纹理；路径为项目内相对路径

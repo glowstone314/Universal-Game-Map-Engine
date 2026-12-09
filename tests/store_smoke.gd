@@ -46,11 +46,16 @@ func _run() -> void:
 		_fail("默认维度/地图缺失")
 	_ok("默认结构完整（1 维度 / 1 地图）")
 
-	# 4. 追加组件并保存
+	# 4. 追加组件/区域/模板并保存
 	var comp: Dictionary = store.new_component(Vector2(128, 256))
 	comp["texts"].append(store.new_text_item("物资点"))
 	comp["separators"].append(store.new_separator_item())
 	(dims[0]["maps"][0] as Dictionary)["components"].append(comp)
+	(dims[0]["maps"][0] as Dictionary)["regions"].append(
+		store.new_region("rect", {"a": [0.0, 0.0], "b": [100.0, 80.0]}, Color(0.2, 0.5, 0.9), "water"))
+	if not data.has("templates"):
+		data["templates"] = []
+	data["templates"].append(store.new_template(comp, "物资点模板"))
 	data["meta"]["name"] = "冒烟测试项目-改名"
 	if not store.save_project(pid, data):
 		_fail("save_project 失败")
@@ -59,6 +64,8 @@ func _run() -> void:
 	# 5. 重新加载校验
 	var data2: Dictionary = store.load_project(pid)
 	var comps: Array = (data2["dimensions"][0]["maps"][0] as Dictionary)["components"]
+	var regions: Array = (data2["dimensions"][0]["maps"][0] as Dictionary)["regions"]
+	var templates: Array = data2.get("templates", [])
 	if comps.size() != 1:
 		_fail("重载后组件数量 != 1")
 	elif String(comps[0]["id"]) != String(comp["id"]):
@@ -67,6 +74,27 @@ func _run() -> void:
 		_fail("重载后文本丢失")
 	else:
 		_ok("重载后组件/文本完整，坐标 %s" % str(comps[0]["position"]))
+	if regions.size() != 1:
+		_fail("重载后区域数量 != 1")
+	elif String(regions[0]["kind"]) != "rect" or String(regions[0]["tag"]) != "water":
+		_fail("重载后区域 kind/tag 不一致")
+	elif RegionLayer.hit_region(regions[0], Vector2(50, 40)) != true \
+			or RegionLayer.hit_region(regions[0], Vector2(150, 40)) != false:
+		_fail("矩形区域命中检测错误")
+	else:
+		_ok("区域存读与命中检测正确")
+	if templates.size() != 1:
+		_fail("重载后模板数量 != 1")
+	else:
+		var inst: Dictionary = store.component_from_template(templates[0], Vector2(10, 20))
+		if String(inst["id"]) == String(comp["id"]) or not inst.has("texts"):
+			_fail("模板实例化异常")
+		elif inst["position"][0] != 10.0:
+			_fail("模板实例化位置错误")
+		elif inst.has("name"):
+			_fail("实例化后不应带模板 name 字段")
+		else:
+			_ok("模板实例化正确（新 id / 新位置 / 无 name）")
 
 	# 6. 删除（移入回收站）
 	if not store.delete_project(pid):
