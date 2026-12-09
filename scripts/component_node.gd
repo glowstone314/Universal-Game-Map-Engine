@@ -1,0 +1,96 @@
+class_name ComponentNode
+extends Node2D
+## 组件节点：图标 + 文本 + 分隔线 的容器。
+## 数据变化后整体重建子节点，简单可靠（组件数量级很小，不做增量更新）。
+
+var comp_data: Dictionary
+var project_id := ""
+
+var selected := false:
+	set(value):
+		selected = value
+		queue_redraw()
+
+
+func setup(data: Dictionary, owner_project_id: String) -> void:
+	comp_data = data
+	project_id = owner_project_id
+	position = vec2(data.get("position", [0.0, 0.0]))
+	rotation = float(data.get("rotation", 0.0))
+	scale = Vector2.ONE * float(data.get("scale", 1.0))
+	_rebuild_children()
+	call_deferred("_center_labels")
+
+
+func refresh_visual() -> void:
+	_rebuild_children()
+	call_deferred("_center_labels")
+
+
+func _rebuild_children() -> void:
+	for child in get_children():
+		child.queue_free()
+	for icon in comp_data.get("icons", []):
+		add_child(_make_icon(icon))
+	for sep in comp_data.get("separators", []):
+		add_child(_make_separator(sep))
+	for text in comp_data.get("texts", []):
+		add_child(_make_label(text))
+
+
+func _make_icon(item: Dictionary) -> Sprite2D:
+	var sprite := Sprite2D.new()
+	sprite.name = "Icon"
+	var tex := Store.load_texture_from_project(project_id, String(item.get("path", "")))
+	sprite.texture = tex
+	sprite.position = vec2(item.get("offset", [0.0, 0.0]))
+	if tex != null:
+		var want := float(item.get("size", 32.0))
+		var longest := maxf(float(tex.get_width()), float(tex.get_height()))
+		if longest > 0.0:
+			sprite.scale = Vector2.ONE * (want / longest)
+	return sprite
+
+
+func _make_separator(item: Dictionary) -> Line2D:
+	var line := Line2D.new()
+	line.name = "Separator"
+	line.points = PackedVector2Array([
+		vec2(item.get("from", [-40.0, 0.0])),
+		vec2(item.get("to", [40.0, 0.0])),
+	])
+	line.width = float(item.get("width", 2.0))
+	line.default_color = Color(String(item.get("color", "#ffffff")))
+	return line
+
+
+func _make_label(item: Dictionary) -> Label:
+	var label := Label.new()
+	label.name = "Text"
+	label.text = String(item.get("content", ""))
+	label.position = vec2(item.get("offset", [0.0, 24.0]))
+	label.add_theme_font_size_override("font_size", int(item.get("font_size", 16)))
+	label.add_theme_color_override("font_color", Color(String(item.get("color", "#ffffff"))))
+	# 深色描边保证在浅色背景图上也可读
+	label.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 0.85))
+	label.add_theme_constant_override("outline_size", 4)
+	return label
+
+
+## Label 默认左上角对齐 offset，这里改为以 offset 为中心
+func _center_labels() -> void:
+	for child in get_children():
+		if child is Label:
+			child.position -= child.size * 0.5
+
+
+func _draw() -> void:
+	if selected:
+		draw_arc(Vector2.ZERO, 28.0, 0.0, TAU, 40, Color(0.4, 0.8, 1.0, 0.9), 2.0, true)
+		draw_circle(Vector2.ZERO, 3.0, Color(0.4, 0.8, 1.0, 0.9))
+
+
+## 数据里 [x, y] 数组 → Vector2
+static func vec2(arr: Variant) -> Vector2:
+	var a: Array = arr
+	return Vector2(float(a[0]), float(a[1]))

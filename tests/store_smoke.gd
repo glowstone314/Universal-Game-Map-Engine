@@ -1,0 +1,95 @@
+extends SceneTree
+## 数据层冒烟测试（headless 运行）：
+##   godot --headless --script res://tests/store_smoke.gd
+## 覆盖：创建项目 → 列表 → 加载 → 追加组件并保存 → 重新加载校验 → 删除（回收站）
+
+var _failures := 0
+
+
+func _init() -> void:
+	# 等待 autoload 就绪后再执行
+	call_deferred("_run")
+
+
+func _run() -> void:
+	var store: Node = root.get_node("/root/Store")
+	if store == null:
+		_fail("Store autoload 未注册")
+		_finish()
+		return
+
+	# 1. 创建项目
+	var pid: String = store.create_project("冒烟测试项目")
+	if pid == "":
+		_fail("create_project 未返回 id")
+		_finish()
+		return
+	_ok("创建项目：%s" % pid)
+
+	# 2. 列表中可见
+	var found := false
+	for info: Dictionary in store.list_projects():
+		if String(info["id"]) == pid:
+			found = true
+	if not found:
+		_fail("list_projects 未包含新项目")
+	_ok("list_projects 包含新项目" if found else "")
+
+	# 3. 加载并检查默认结构
+	var data: Dictionary = store.load_project(pid)
+	if data.is_empty():
+		_fail("load_project 返回空")
+		_finish()
+		return
+	var dims: Array = data.get("dimensions", [])
+	if dims.is_empty() or (dims[0].get("maps", []) as Array).is_empty():
+		_fail("默认维度/地图缺失")
+	_ok("默认结构完整（1 维度 / 1 地图）")
+
+	# 4. 追加组件并保存
+	var comp: Dictionary = store.new_component(Vector2(128, 256))
+	comp["texts"].append(store.new_text_item("物资点"))
+	comp["separators"].append(store.new_separator_item())
+	(dims[0]["maps"][0] as Dictionary)["components"].append(comp)
+	data["meta"]["name"] = "冒烟测试项目-改名"
+	if not store.save_project(pid, data):
+		_fail("save_project 失败")
+	_ok("保存成功")
+
+	# 5. 重新加载校验
+	var data2: Dictionary = store.load_project(pid)
+	var comps: Array = (data2["dimensions"][0]["maps"][0] as Dictionary)["components"]
+	if comps.size() != 1:
+		_fail("重载后组件数量 != 1")
+	elif String(comps[0]["id"]) != String(comp["id"]):
+		_fail("重载后组件 id 不一致")
+	elif (comps[0]["texts"] as Array).size() != 1:
+		_fail("重载后文本丢失")
+	else:
+		_ok("重载后组件/文本完整，坐标 %s" % str(comps[0]["position"]))
+
+	# 6. 删除（移入回收站）
+	if not store.delete_project(pid):
+		_fail("delete_project 失败")
+	else:
+		_ok("项目已移入回收站")
+
+	_finish()
+
+
+func _ok(msg: String) -> void:
+	print("PASS: %s" % msg)
+
+
+func _fail(msg: String) -> void:
+	_failures += 1
+	print("FAIL: %s" % msg)
+
+
+func _finish() -> void:
+	if _failures == 0:
+		print("SMOKE RESULT: ALL PASS")
+		quit(0)
+	else:
+		print("SMOKE RESULT: %d FAILURES" % _failures)
+		quit(1)
