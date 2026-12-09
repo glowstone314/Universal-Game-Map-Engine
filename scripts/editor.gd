@@ -324,8 +324,14 @@ func _build_left_panel() -> void:
 	_map_scale.value_changed.connect(_on_map_transform_changed)
 	map_scale_row.add_child(_map_scale)
 	left_box.add_child(map_scale_row)
+	var map_img_btn := Button.new()
+	map_img_btn.text = "导入地图图片"
+	map_img_btn.tooltip_text = "导入当前地图的图片作为其背景"
+	map_img_btn.pressed.connect(_open_file_dialog.bind("background"))
+	left_box.add_child(map_img_btn)
 	var dim_bg_btn := Button.new()
-	dim_bg_btn.text = "导入维度背景图"
+	dim_bg_btn.text = "导入维度大背景"
+	dim_bg_btn.tooltip_text = "导入整个维度的大背景图（所有地图都铺在它上面）"
 	dim_bg_btn.pressed.connect(_open_file_dialog.bind("dim_background"))
 	left_box.add_child(dim_bg_btn)
 
