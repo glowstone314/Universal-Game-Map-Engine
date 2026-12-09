@@ -164,6 +164,26 @@ func _run() -> void:
 	editor._on_axis_toggled(false, "y")
 	_check(int(editor._first_map_data()["coordinate_system"]["axis"]["y"]) == 1, "Y 轴恢复默认向下")
 
+	# 8. XY 互换：游戏 X 沿屏幕纵向、游戏 Y 沿屏幕横向
+	editor._on_axis_swap_toggled(true)
+	var cs9: Dictionary = editor._first_map_data()["coordinate_system"]
+	_check(editor._axis_swapped(cs9), "XY 互换已开启")
+	editor._update_coord_readout(editor._first_map_node().to_global(Vector2(150.0, 50.0)))
+	var st9: Label = editor._status_label
+	_check(st9.text.contains("0.5") and st9.text.contains("1.5"),
+		"互换后读数(0.5, 1.5)（X 取纵向分量 50/100，Y 取横向分量 150/100），实际: %s" % st9.text)
+	# 互换下标定：步长 X 由纵向像素差算，步长 Y 由横向像素差算
+	editor._add_calibration_point(Vector2(200.0, 300.0), Vector2(2.0, 3.0))
+	var cs10: Dictionary = editor._first_map_data()["coordinate_system"]
+	_check(absf(float(cs10["step"][0]) - 150.0) < 0.001,
+		"互换标定(2,3)@像素(200,300) → 步长X=300/2=150")
+	_check(absf(float(cs10["step"][1]) - 200.0 / 3.0) < 0.001,
+		"互换标定 → 步长Y=200/3≈66.7")
+	# 关闭互换
+	editor._on_axis_swap_toggled(false)
+	_check(not editor._axis_swapped(editor._first_map_data()["coordinate_system"]), "XY 互换已关闭")
+	editor._on_del_calibration_point(0)
+
 	# 清理
 	store.delete_project(pid)
 	if failures == 0:

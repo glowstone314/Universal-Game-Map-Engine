@@ -51,6 +51,7 @@ var _calib_box: VBoxContainer
 var _coord_spins := {}  # "origin_0"/"step_1"/... → SpinBox
 var _axis_x_check: CheckBox
 var _axis_y_check: CheckBox
+var _axis_swap_check: CheckBox
 var _file_dialog: FileDialog
 
 var _view_initialized := false
@@ -277,6 +278,11 @@ func _build_left_panel() -> void:
 	# 轴方向
 	var axis_row := HBoxContainer.new()
 	axis_row.add_theme_constant_override("separation", 8)
+	_axis_swap_check = CheckBox.new()
+	_axis_swap_check.text = "XY 互换"
+	_axis_swap_check.tooltip_text = "互换后：游戏 X 沿屏幕纵向、游戏 Y 沿屏幕横向"
+	_axis_swap_check.toggled.connect(_on_axis_swap_toggled)
+	axis_row.add_child(_axis_swap_check)
 	_axis_x_check = CheckBox.new()
 	_axis_x_check.text = "X 反向(左)"
 	_axis_x_check.tooltip_text = "勾选后 X 轴正方向朝左（默认朝右）"
@@ -576,12 +582,33 @@ func _axis_dirs(cs: Dictionary) -> Vector2i:
 	return Vector2i(int(ax.get("x", 1)), int(ax.get("y", 1)))
 
 
+## XY 是否互换
+func _axis_swapped(cs: Dictionary) -> bool:
+	return bool((cs.get("axis", {}) as Dictionary).get("swapped", false))
+
+
 func _sync_axis_checks(cs: Dictionary) -> void:
 	if _axis_x_check == null or _axis_y_check == null:
 		return
 	var dirs := _axis_dirs(cs)
 	_axis_x_check.set_pressed_no_signal(dirs.x < 0)
 	_axis_y_check.set_pressed_no_signal(dirs.y < 0)
+	_axis_swap_check.set_pressed_no_signal(_axis_swapped(cs))
+
+
+func _on_axis_swap_toggled(swapped: bool) -> void:
+	var map_node := _first_map_node()
+	if map_node == null:
+		return
+	var cs: Dictionary = map_node.map_data["coordinate_system"]
+	if not cs.has("axis"):
+		cs["axis"] = {"x": 1, "y": 1}
+	cs["axis"]["swapped"] = swapped
+	map_node.coord_overlay.configure(cs, map_node.bg_size)
+	if swapped:
+		_set_status("XY 已互换：游戏 X 沿屏幕纵向、游戏 Y 沿屏幕横向（建议重新标定一次）")
+	else:
+		_set_status("XY 已恢复：游戏 X 沿屏幕横向、游戏 Y 沿屏幕纵向")
 
 
 func _on_axis_toggled(inverted: bool, axis: String) -> void:
@@ -651,10 +678,14 @@ func _recalculate_step() -> void:
 	var g := Geo.vec2(p.get("game", [0.0, 0.0]))
 	var px := Geo.vec2(p.get("pixel", [0.0, 0.0]))
 	var new_step := Vector2(float(s[0]), float(s[1]))
+	var swapped := _axis_swapped(cs)
+	# XY 互换时：步长 X 由像素纵向差计算，步长 Y 由像素横向差计算
+	var dx := px.y - float(o[1]) if swapped else px.x - float(o[0])
+	var dy := px.x - float(o[0]) if swapped else px.y - float(o[1])
 	if absf(g.x) > 0.0001:
-		new_step.x = dirs.x * (px.x - float(o[0])) / g.x
+		new_step.x = dirs.x * dx / g.x
 	if absf(g.y) > 0.0001:
-		new_step.y = dirs.y * (px.y - float(o[1])) / g.y
+		new_step.y = dirs.y * dy / g.y
 	cs["step"] = [new_step.x, new_step.y]
 	_refresh_coord_ui(map_node, cs)
 	_set_status("标定完成：步长 = (%0.1f, %0.1f) px/单位" % [new_step.x, new_step.y])
@@ -801,8 +832,12 @@ func _update_coord_readout(world_pos: Vector2) -> void:
 	if float(s[0]) <= 0.0 or float(s[1]) <= 0.0:
 		return
 	var dirs := _axis_dirs(cs)
-	var lx := dirs.x * (local.x - float(o[0])) / float(s[0])
-	var ly := dirs.y * (local.y - float(o[1])) / float(s[1])
+	var d := local - Vector2(float(o[0]), float(o[1]))
+	# XY 互换时：游戏 X 取屏幕纵向分量，游戏 Y 取屏幕横向分量
+	var dx := d.y if _axis_swapped(cs) else d.x
+	var dy := d.x if _axis_swapped(cs) else d.y
+	var lx := dirs.x * dx / float(s[0])
+	var ly := dirs.y * dy / float(s[1])
 	_set_status("坐标：(%0.1f, %0.1f)" % [lx, ly])
 
 

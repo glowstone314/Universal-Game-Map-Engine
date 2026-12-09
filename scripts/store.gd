@@ -230,7 +230,7 @@ func _default_data(id: String, project_name: String) -> Dictionary:
 					"enabled": false,
 					"origin": [0.0, 0.0],
 					"step": [100.0, 100.0],
-					"axis": {"x": 1, "y": 1},  # 1=右/下，-1=左/上（游戏内轴方向）
+					"axis": {"x": 1, "y": 1, "swapped": false},  # 1=右/下，-1=左/上；swapped=X/Y 互换
 				},
 				"regions": [],
 				"components": [],

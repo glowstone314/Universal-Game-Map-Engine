@@ -10,6 +10,7 @@ var bg_size := Vector2.ZERO
 var calib_points: Array = []  # 标定点 [{pixel, game}, ...]
 var dir_x := 1  # 轴方向：1=右  -1=左
 var dir_y := 1  # 轴方向：1=下  -1=上
+var swapped := false  # XY 互换：游戏 X 沿屏幕纵向、游戏 Y 沿屏幕横向
 
 const GRID_COLOR := Color(1.0, 1.0, 1.0, 0.25)
 const GRID_WIDTH := 1.5
@@ -29,6 +30,7 @@ func configure(cs: Dictionary, map_bg_size: Vector2) -> void:
 	var ax: Dictionary = cs.get("axis", {"x": 1, "y": 1})
 	dir_x = int(ax.get("x", 1))
 	dir_y = int(ax.get("y", 1))
+	swapped = bool(ax.get("swapped", false))
 	queue_redraw()
 
 
@@ -51,9 +53,13 @@ func _draw() -> void:
 		draw_line(origin + Vector2(-14, 0), origin + Vector2(14, 0), ORIGIN_COLOR, 2.0, true)
 		draw_line(origin + Vector2(0, -14), origin + Vector2(0, 14), ORIGIN_COLOR, 2.0, true)
 		draw_arc(origin, 6.0, 0.0, TAU, 24, ORIGIN_COLOR, 1.5, true)
-	# 轴方向箭头（+X / +Y 指向）
-	_draw_axis_arrow(origin, Vector2(dir_x, 0.0), AXIS_X_COLOR, "+X")
-	_draw_axis_arrow(origin, Vector2(0.0, dir_y), AXIS_Y_COLOR, "+Y")
+	# 轴方向箭头（+X / +Y 指向；XY 互换时 +X 沿屏幕纵向、+Y 沿屏幕横向）
+	if swapped:
+		_draw_axis_arrow(origin, Vector2(0.0, dir_y), AXIS_X_COLOR, "+X")
+		_draw_axis_arrow(origin, Vector2(dir_x, 0.0), AXIS_Y_COLOR, "+Y")
+	else:
+		_draw_axis_arrow(origin, Vector2(dir_x, 0.0), AXIS_X_COLOR, "+X")
+		_draw_axis_arrow(origin, Vector2(0.0, dir_y), AXIS_Y_COLOR, "+Y")
 	# 标定点：圆圈 + 游戏坐标文字
 	for i in calib_points.size():
 		var p: Dictionary = calib_points[i]
