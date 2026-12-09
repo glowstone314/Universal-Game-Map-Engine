@@ -225,6 +225,22 @@ func _build_left_panel() -> void:
 	_template_box.add_theme_constant_override("separation", 4)
 	left_box.add_child(_template_box)
 
+	# 存为模板对话框
+	_new_template_dialog = AcceptDialog.new()
+	_new_template_dialog.title = "存为模板"
+	_new_template_dialog.ok_button_text = "保存"
+	var tpl_dialog_box := VBoxContainer.new()
+	var tpl_dialog_label := Label.new()
+	tpl_dialog_label.text = "模板名称："
+	tpl_dialog_box.add_child(tpl_dialog_label)
+	_template_name_input = LineEdit.new()
+	_template_name_input.placeholder_text = "物资点 / 传送点 / BOSS 房间…"
+	_template_name_input.custom_minimum_size = Vector2(320, 0)
+	tpl_dialog_box.add_child(_template_name_input)
+	_new_template_dialog.add_child(tpl_dialog_box)
+	_new_template_dialog.confirmed.connect(_on_create_template_confirmed)
+	add_child(_new_template_dialog)
+
 	# —— 坐标系统 ——
 	_section_header_into(left_box, "坐标系统")
 	var map_data := _first_map_data()
