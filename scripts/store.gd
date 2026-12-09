@@ -172,6 +172,16 @@ func new_region(kind: String, data: Dictionary, color: Color, tag: String) -> Di
 	}
 
 
+## 坐标标定点：地图像素位置 + 该处在游戏中的坐标
+## 步长由 原点(游戏坐标 0,0) 与标定点两点计算
+func new_calibration_point(pixel: Vector2, game: Vector2) -> Dictionary:
+	return {
+		"id": gen_id("cal"),
+		"pixel": [pixel.x, pixel.y],
+		"game": [game.x, game.y],
+	}
+
+
 # ---------- 资源 ----------
 
 ## 从项目 assets 加载图片为纹理；路径为项目内相对路径

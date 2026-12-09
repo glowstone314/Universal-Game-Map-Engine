@@ -7,6 +7,7 @@ var enabled := false
 var origin := Vector2.ZERO
 var step := Vector2(100.0, 100.0)
 var bg_size := Vector2.ZERO
+var calib_points: Array = []  # 标定点 [{pixel, game}, ...]
 
 const GRID_COLOR := Color(1.0, 1.0, 1.0, 0.25)
 const GRID_WIDTH := 1.5
@@ -20,6 +21,7 @@ func configure(cs: Dictionary, map_bg_size: Vector2) -> void:
 	origin = Vector2(float(o[0]), float(o[1]))
 	step = Vector2(maxf(float(s[0]), 1.0), maxf(float(s[1]), 1.0))
 	bg_size = map_bg_size
+	calib_points = cs.get("calibration_points", [])
 	queue_redraw()
 
 
@@ -42,3 +44,13 @@ func _draw() -> void:
 		draw_line(origin + Vector2(-14, 0), origin + Vector2(14, 0), ORIGIN_COLOR, 2.0, true)
 		draw_line(origin + Vector2(0, -14), origin + Vector2(0, 14), ORIGIN_COLOR, 2.0, true)
 		draw_arc(origin, 6.0, 0.0, TAU, 24, ORIGIN_COLOR, 1.5, true)
+	# 标定点：圆圈 + 游戏坐标文字
+	for i in calib_points.size():
+		var p: Dictionary = calib_points[i]
+		var px := Geo.vec2(p.get("pixel", [0.0, 0.0]))
+		var g := Geo.vec2(p.get("game", [0.0, 0.0]))
+		draw_arc(px, 10.0, 0.0, TAU, 32, ORIGIN_COLOR, 2.0, true)
+		draw_circle(px, 3.0, ORIGIN_COLOR)
+		draw_string(ThemeDB.fallback_font, px + Vector2(14.0, -10.0),
+			"P%d (%0.1f, %0.1f)" % [i + 1, g.x, g.y],
+			HORIZONTAL_ALIGNMENT_LEFT, -1, 13, ORIGIN_COLOR)

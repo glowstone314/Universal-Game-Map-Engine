@@ -9,7 +9,7 @@ const SELECT_THRESHOLD := 24.0  # 屏幕像素基准，实际按相机缩放换�
 const BRUSH_WIDTH := 24.0
 const BRUSH_MIN_STEP := 4.0     # 画笔采点最小间距（地图本地像素）
 
-enum Tool { SELECT, PLACE, FILL_RECT, FILL_POLY, FILL_BRUSH, PICKER }
+enum Tool { SELECT, PLACE, FILL_RECT, FILL_POLY, FILL_BRUSH, PICKER, CALIBRATE }
 
 var project_id := ""
 var project_data := {}
@@ -43,6 +43,12 @@ var _fill_color_btn: ColorPickerButton
 var _fill_tag_edit: LineEdit
 var _new_template_dialog: AcceptDialog
 var _template_name_input: LineEdit
+var _calib_dialog: AcceptDialog
+var _calib_gx: SpinBox
+var _calib_gy: SpinBox
+var _calib_pending_pixel := Vector2.ZERO
+var _calib_box: VBoxContainer
+var _coord_spins := {}  # "origin_0"/"step_1"/... → SpinBox
 var _file_dialog: FileDialog
 
 var _view_initialized := false
@@ -121,6 +127,12 @@ func _refresh_all() -> void:
 	if not _view_initialized and not map_nodes.is_empty():
 		camera.global_position = map_nodes[0].center_world()
 		_view_initialized = true
+	var map_node := _first_map_node()
+	if map_node != null:
+		var cs: Dictionary = map_node.map_data.get("coordinate_system", {})
+		if _coord_spins.size() > 0:
+			_refresh_coord_ui(map_node, cs)
+		_refresh_calib_list()
 	_rebuild_inspector()
 	_refresh_templates()
 
@@ -176,7 +188,7 @@ func _build_left_panel() -> void:
 	# —— 工具 ——
 	_section_header_into(left_box, "工具")
 	var tool_group := ButtonGroup.new()
-	var tool_names := ["选择", "添加组件", "矩形填色", "多边形填色", "画笔填色", "吸管取色"]
+	var tool_names := ["选择", "添加组件", "矩形填色", "多边形填色", "画笔填色", "吸管取色", "标定坐标点"]
 	tool_buttons.clear()
 	for i in tool_names.size():
 		var btn := Button.new()
@@ -260,6 +272,46 @@ func _build_left_panel() -> void:
 	_add_coord_row(left_box, "原点", cs.get("origin", [0.0, 0.0]), "origin")
 	_add_coord_row(left_box, "步长", cs.get("step", [100.0, 100.0]), "step")
 
+	# 标定点列表
+	var calib_hint := Label.new()
+	calib_hint.text = "标定点（与原点两点定步长）"
+	calib_hint.modulate = Color(1, 1, 1, 0.7)
+	left_box.add_child(calib_hint)
+	_calib_box = VBoxContainer.new()
+	_calib_box.add_theme_constant_override("separation", 4)
+	left_box.add_child(_calib_box)
+
+	# 标定对话框
+	_calib_dialog = AcceptDialog.new()
+	_calib_dialog.title = "标定坐标点"
+	_calib_dialog.ok_button_text = "标定"
+	var calib_dialog_box := VBoxContainer.new()
+	var calib_dialog_label := Label.new()
+	calib_dialog_label.text = "该点在游戏中的坐标："
+	calib_dialog_box.add_child(calib_dialog_label)
+	var calib_dialog_row := HBoxContainer.new()
+	calib_dialog_row.add_theme_constant_override("separation", 8)
+	var gx_label := Label.new()
+	gx_label.text = "X"
+	calib_dialog_row.add_child(gx_label)
+	_calib_gx = SpinBox.new()
+	_calib_gx.min_value = -1000000.0
+	_calib_gx.max_value = 1000000.0
+	_calib_gx.custom_minimum_size = Vector2(110, 0)
+	calib_dialog_row.add_child(_calib_gx)
+	var gy_label := Label.new()
+	gy_label.text = "Y"
+	calib_dialog_row.add_child(gy_label)
+	_calib_gy = SpinBox.new()
+	_calib_gy.min_value = -1000000.0
+	_calib_gy.max_value = 1000000.0
+	_calib_gy.custom_minimum_size = Vector2(110, 0)
+	calib_dialog_row.add_child(_calib_gy)
+	calib_dialog_box.add_child(calib_dialog_row)
+	_calib_dialog.add_child(calib_dialog_box)
+	_calib_dialog.confirmed.connect(_on_calib_confirmed)
+	add_child(_calib_dialog)
+
 	left_box.add_child(_hint_label(
 		"操作说明\n\n滚轮：缩放\n中键拖拽：平移\n右键拖拽：旋转\n左键：按当前工具操作\nEnter/双击：结束多边形\nDelete：删除选中\nCtrl+S：保存\nCtrl+Z / Ctrl+Shift+Z：撤销 / 重做\nEsc：回到选择工具"))
 	ui_layer.add_child(left)
@@ -321,6 +373,7 @@ func _add_coord_row(box: VBoxContainer, title: String, values: Array, kind: Stri
 		spin.custom_minimum_size = Vector2(70, 0)
 		spin.value_changed.connect(_on_coord_value_changed.bind("%s_%d" % [kind, axis]))
 		row.add_child(spin)
+		_coord_spins["%s_%d" % [kind, axis]] = spin
 	box.add_child(row)
 
 
@@ -371,6 +424,8 @@ func _set_tool(t: Tool) -> void:
 			_set_status("画笔填色：按住左键涂抹")
 		Tool.PICKER:
 			_set_status("吸管：点击背景图取色")
+		Tool.CALIBRATE:
+			_set_status("标定：点击地图上一处已知游戏坐标的位置（Esc 退出）")
 
 
 func _cancel_tool_progress() -> void:
@@ -495,6 +550,104 @@ func _on_coord_value_changed(value: float, key: String) -> void:
 	map_node.coord_overlay.configure(cs, map_node.bg_size)
 
 
+# ---------- 坐标标定 ----------
+
+func _on_calib_confirmed() -> void:
+	_add_calibration_point(_calib_pending_pixel, Vector2(_calib_gx.value, _calib_gy.value))
+
+
+## 新增标定点：与原点（游戏坐标 0,0）两点计算步长；某轴游戏坐标为 0 时该轴保持原值
+func _add_calibration_point(pixel: Vector2, game: Vector2) -> void:
+	var map_node := _first_map_node()
+	if map_node == null:
+		return
+	var cs: Dictionary = map_node.map_data["coordinate_system"]
+	if not cs.has("calibration_points"):
+		cs["calibration_points"] = []
+	_begin_mutation("添加标定点")
+	cs["calibration_points"].append(Store.new_calibration_point(pixel, game))
+	_commit_mutation()
+	_recalculate_step()
+	_refresh_calib_list()
+
+
+func _on_del_calibration_point(index: int) -> void:
+	var map_node := _first_map_node()
+	if map_node == null:
+		return
+	var cs: Dictionary = map_node.map_data["coordinate_system"]
+	var pts: Array = cs.get("calibration_points", [])
+	if index < 0 or index >= pts.size():
+		return
+	_begin_mutation("删除标定点")
+	pts.remove_at(index)
+	_commit_mutation()
+	if not pts.is_empty():
+		_recalculate_step()  # 回退用剩余的最新标定点
+	else:
+		_refresh_coord_ui(map_node, cs)  # 清空后步长保持最后一次标定值
+	_refresh_calib_list()
+
+
+func _recalculate_step() -> void:
+	var map_node := _first_map_node()
+	if map_node == null:
+		return
+	var cs: Dictionary = map_node.map_data["coordinate_system"]
+	var pts: Array = cs.get("calibration_points", [])
+	if pts.is_empty():
+		return
+	# 两点定步长：原点像素(游戏坐标 0,0) 与最新标定点
+	var p: Dictionary = pts[pts.size() - 1]
+	var o: Array = cs.get("origin", [0.0, 0.0])
+	var s: Array = cs.get("step", [100.0, 100.0])
+	var g := Geo.vec2(p.get("game", [0.0, 0.0]))
+	var px := Geo.vec2(p.get("pixel", [0.0, 0.0]))
+	var new_step := Vector2(float(s[0]), float(s[1]))
+	if absf(g.x) > 0.0001:
+		new_step.x = (px.x - float(o[0])) / g.x
+	if absf(g.y) > 0.0001:
+		new_step.y = (px.y - float(o[1])) / g.y
+	cs["step"] = [new_step.x, new_step.y]
+	_refresh_coord_ui(map_node, cs)
+	_set_status("标定完成：步长 = (%0.1f, %0.1f) px/单位" % [new_step.x, new_step.y])
+
+
+func _refresh_coord_ui(map_node: MapNode, cs: Dictionary) -> void:
+	for key: String in _coord_spins:
+		var parts := key.split("_")
+		var arr: Array = cs.get(parts[0], [0.0, 0.0])
+		(_coord_spins[key] as SpinBox).set_value_no_signal(float(arr[int(parts[1])]))
+	map_node.coord_overlay.configure(cs, map_node.bg_size)
+
+
+func _refresh_calib_list() -> void:
+	if _calib_box == null:
+		return
+	for child in _calib_box.get_children():
+		_calib_box.remove_child(child)
+		child.queue_free()
+	var map_node := _first_map_node()
+	if map_node == null:
+		return
+	var pts: Array = map_node.map_data["coordinate_system"].get("calibration_points", [])
+	if pts.is_empty():
+		var empty := Label.new()
+		empty.text = "（无标定点）"
+		empty.modulate = Color(1, 1, 1, 0.5)
+		_calib_box.add_child(empty)
+		return
+	for i in pts.size():
+		var row := HBoxContainer.new()
+		var lbl := Label.new()
+		var g := Geo.vec2((pts[i] as Dictionary).get("game", [0.0, 0.0]))
+		lbl.text = "P%d 游戏(%0.1f, %0.1f)" % [i + 1, g.x, g.y]
+		lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(lbl)
+		row.add_child(_del_button(_on_del_calibration_point.bind(i)))
+		_calib_box.add_child(row)
+
+
 # ---------- 画布交互 ----------
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -554,6 +707,11 @@ func _on_canvas_click(world_pos: Vector2, mb: InputEventMouseButton) -> void:
 			_set_brush_preview(_brush_stroke)
 		Tool.PICKER:
 			_pick_color(local, map_node)
+		Tool.CALIBRATE:
+			_calib_pending_pixel = local
+			_calib_gx.set_value_no_signal(0.0)
+			_calib_gy.set_value_no_signal(0.0)
+			_calib_dialog.popup_centered()
 		Tool.SELECT:
 			_do_select(world_pos, local)
 

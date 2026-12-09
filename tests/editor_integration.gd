@@ -117,6 +117,36 @@ func _run() -> void:
 	_check((editor._first_map_data()["components"][1] as Dictionary)["texts"].size() == 1,
 		"模板实例保留了文本内容")
 
+	# 6. 坐标标定：原点(0,0) + 标定点 → 两点计算步长
+	editor._set_tool(editor.Tool.CALIBRATE)
+	_check(editor.active_tool == editor.Tool.CALIBRATE, "标定工具已激活")
+	editor._add_calibration_point(Vector2(200.0, 100.0), Vector2(2.0, 1.0))
+	var cs2: Dictionary = editor._first_map_data()["coordinate_system"]
+	_check(absf(float(cs2["step"][0]) - 100.0) < 0.001 and absf(float(cs2["step"][1]) - 100.0) < 0.001,
+		"标定(2,1)@像素(200,100) → 步长(100,100)，实际 %s" % str(cs2["step"]))
+	_check(float(editor._coord_spins["step_0"].value) == 100.0, "步长 SpinBox 同步更新")
+	_check(editor._first_map_node().coord_overlay.calib_points.size() == 1, "标定点进入 overlay 绘制")
+	# 轴分量游戏坐标为 0：该轴步长不变
+	editor._add_calibration_point(Vector2(300.0, 100.0), Vector2(3.0, 0.0))
+	var cs3: Dictionary = editor._first_map_data()["coordinate_system"]
+	_check(absf(float(cs3["step"][0]) - 100.0) < 0.001 and absf(float(cs3["step"][1]) - 100.0) < 0.001,
+		"Y 轴游戏坐标为 0 时 Y 步长保持不变")
+	# 新标定点覆盖
+	editor._add_calibration_point(Vector2(400.0, 300.0), Vector2(4.0, 3.0))
+	var cs4: Dictionary = editor._first_map_data()["coordinate_system"]
+	_check(absf(float(cs4["step"][0]) - 100.0) < 0.001 and absf(float(cs4["step"][1]) - 100.0) < 0.001,
+		"标定(4,3)@像素(400,300) → 步长仍(100,100)")
+	# 删除最新点 → 回退上一标定；清空 → 步长保持
+	editor._on_del_calibration_point(2)
+	var cs5: Dictionary = editor._first_map_data()["coordinate_system"]
+	_check(absf(float(cs5["step"][0]) - 100.0) < 0.001, "删除最新标定点后回退到上一标定")
+	_check(editor._first_map_node().coord_overlay.calib_points.size() == 2, "overlay 标定点同步删除")
+	editor._on_del_calibration_point(0)
+	editor._on_del_calibration_point(0)
+	var cs6: Dictionary = editor._first_map_data()["coordinate_system"]
+	_check((cs6.get("calibration_points", []) as Array).is_empty(), "标定点已清空")
+	_check(absf(float(cs6["step"][0]) - 100.0) < 0.001, "清空后步长保持最后一次标定值")
+
 	# 清理
 	store.delete_project(pid)
 	if failures == 0:
