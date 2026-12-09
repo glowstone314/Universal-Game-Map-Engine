@@ -1,0 +1,120 @@
+extends Node
+## 编辑器集成测试（真实场景树，headless 运行）：
+##   godot --headless res://tests/editor_integration.tscn
+## 覆盖：编辑器实例化、图层挂载、背景导入+吸管采样、坐标系统启用与读数、
+##       区域创建+命中+撤销/重做、组件放置、模板放置
+
+var failures := 0
+
+
+func _ready() -> void:
+	await get_tree().process_frame
+	_run()
+
+
+func _ok(msg: String) -> void:
+	print("PASS: %s" % msg)
+
+
+func _fail(msg: String) -> void:
+	failures += 1
+	print("FAIL: %s" % msg)
+
+
+func _check(cond: bool, msg: String) -> void:
+	if cond:
+		_ok(msg)
+	else:
+		_fail(msg)
+
+
+func _run() -> void:
+	var store: Node = get_node("/root/Store")
+
+	# 准备项目
+	var pid: String = store.create_project("编辑器集成测试")
+	store.current_project_id = pid
+
+	# 实例化编辑器
+	var editor: Node2D = (load("res://scenes/editor.tscn") as PackedScene).instantiate()
+	add_child(editor)
+	await get_tree().process_frame
+	await get_tree().process_frame
+
+	# 1. 地图节点与图层
+	var map_node: MapNode = editor._first_map_node()
+	_check(map_node != null, "MapNode 存在")
+	_check(map_node.coord_overlay != null and map_node.coord_overlay.is_inside_tree(), "CoordOverlay 已挂载")
+	_check(map_node.region_layer != null and map_node.region_layer.is_inside_tree(), "RegionLayer 已挂载")
+
+	# 2. 背景导入 + 吸管采样
+	var img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
+	img.fill(Color(1.0, 0.0, 0.0))
+	img.set_pixel(10, 10, Color(0.0, 1.0, 0.0))
+	var tmp_path := ProjectSettings.globalize_path("user://uitest_bg.png")
+	img.save_png(tmp_path)
+	var rel: String = store.import_image(pid, tmp_path)
+	_check(rel != "", "背景图导入 assets")
+	map_node.set_background_image(rel)
+	_check(map_node.bg_image != null, "背景原始 Image 已加载")
+	_check(map_node.sample_pixel(Vector2(10, 10)).is_equal_approx(Color(0.0, 1.0, 0.0)), "吸管采样(10,10)=绿")
+	_check(map_node.sample_pixel(Vector2(5, 5)).is_equal_approx(Color(1.0, 0.0, 0.0)), "吸管采样(5,5)=红")
+	_check(map_node.sample_pixel(Vector2(100, 100)) == Color.TRANSPARENT, "越界取样返回透明")
+
+	# 3. 坐标系统：启用 + 实时读数
+	editor._on_coord_enabled(true)
+	_check(map_node.coord_overlay.enabled == true, "启用后 overlay.enabled=true")
+	_check(map_node.coord_overlay.bg_size == Vector2(64, 64), "overlay 网格尺寸随背景图更新")
+	editor._update_coord_readout(map_node.to_global(Vector2(150.0, 250.0)))
+	var status: Label = editor._status_label
+	_check(status.text.contains("1.5") and status.text.contains("2.5"),
+		"坐标读数=(1.5, 2.5)，实际: %s" % status.text)
+
+	# 4. 区域：创建 + 命中 + 撤销/重做
+	editor._fill_color = Color(0.0, 0.5, 1.0)
+	editor._rect_corner = Vector2.ZERO
+	editor._rect_has_corner = true
+	editor._finish_rect(Vector2(100.0, 100.0))
+	var regions: Array = editor._first_map_data()["regions"]
+	_check(regions.size() == 1, "矩形区域已创建")
+	_check(not editor._region_layer().region_at(Vector2(50.0, 50.0)).is_empty(), "区域内命中")
+	_check(editor._region_layer().region_at(Vector2(150.0, 50.0)).is_empty(), "区域外未命中")
+	_check(editor.history.has_undo(), "区域创建进入撤销历史")
+	editor.history.undo()
+	await get_tree().process_frame
+	var map_node2: MapNode = editor._first_map_node()
+	_check(editor._first_map_data()["regions"].is_empty(), "撤销后区域为空")
+	_check(map_node2.coord_overlay.enabled == true, "撤销/重建后坐标系统仍启用")
+	editor.history.redo()
+	await get_tree().process_frame
+	_check(editor._first_map_data()["regions"].size() == 1, "重做后区域恢复")
+
+	# 5. 组件放置 + 模板放置
+	editor._place_component_from_pending(Vector2(30.0, 40.0))
+	var comps: Array = editor._first_map_data()["components"]
+	_check(comps.size() == 1, "组件已放置")
+	_check(editor.selected_node != null, "放置后自动选中")
+	_check(editor.active_tool == editor.Tool.SELECT, "放置后回到选择工具")
+
+	var sel_comp: Dictionary = editor.selected_node.comp_data
+	sel_comp["texts"].append(store.new_text_item("物资点"))
+	if not editor.project_data.has("templates"):
+		editor.project_data["templates"] = []
+	editor.project_data["templates"].append(store.new_template(sel_comp, "测试模板"))
+	editor._refresh_templates()
+	_check(editor._template_box.get_child_count() == 1, "模板列表出现 1 行")
+	editor._on_place_template(0)
+	_check(editor.active_tool == editor.Tool.PLACE and not editor._pending_template.is_empty(), "点击模板进入放置模式")
+	editor._place_component_from_pending(Vector2(60.0, 20.0))
+	_check(editor._first_map_data()["components"].size() == 2, "模板放置生成第二个组件")
+	_check((editor._first_map_data()["components"][1] as Dictionary)["texts"].size() == 1,
+		"模板实例保留了文本内容")
+
+	# 清理
+	store.delete_project(pid)
+	if failures == 0:
+		print("INTEGRATION RESULT: ALL PASS")
+		get_tree().quit(0)
+	else:
+		print("INTEGRATION RESULT: %d FAILURES" % failures)
+		get_tree().quit(1)

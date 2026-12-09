@@ -8,7 +8,8 @@ var origin := Vector2.ZERO
 var step := Vector2(100.0, 100.0)
 var bg_size := Vector2.ZERO
 
-const GRID_COLOR := Color(1.0, 1.0, 1.0, 0.12)
+const GRID_COLOR := Color(1.0, 1.0, 1.0, 0.25)
+const GRID_WIDTH := 1.5
 const ORIGIN_COLOR := Color(1.0, 0.9, 0.3, 0.9)
 
 
@@ -29,12 +30,12 @@ func _draw() -> void:
 	var x := origin.x - ceilf(origin.x / step.x) * step.x
 	while x <= bg_size.x:
 		if x >= 0.0:
-			draw_line(Vector2(x, 0.0), Vector2(x, bg_size.y), GRID_COLOR, 1.0, true)
+			draw_line(Vector2(x, 0.0), Vector2(x, bg_size.y), GRID_COLOR, GRID_WIDTH, true)
 		x += step.x
 	var y := origin.y - ceilf(origin.y / step.y) * step.y
 	while y <= bg_size.y:
 		if y >= 0.0:
-			draw_line(Vector2(0.0, y), Vector2(bg_size.x, y), GRID_COLOR, 1.0, true)
+			draw_line(Vector2(0.0, y), Vector2(bg_size.x, y), GRID_COLOR, GRID_WIDTH, true)
 		y += step.y
 	# 原点十字
 	if Rect2(Vector2.ZERO, bg_size).has_point(origin):

@@ -75,6 +75,11 @@ func _exit_tree() -> void:
 		Store.save_project(project_id, project_data)
 
 
+func _process(_delta: float) -> void:
+	# 坐标读数每帧轮询，不依赖鼠标事件路由（UI 上方也能持续刷新）
+	_update_coord_readout(get_global_mouse_position())
+
+
 # ---------- 世界 ----------
 
 func _build_world() -> void:
@@ -462,6 +467,10 @@ func _on_coord_enabled(on: bool) -> void:
 	var cs: Dictionary = map_node.map_data["coordinate_system"]
 	cs["enabled"] = on
 	map_node.coord_overlay.configure(cs, map_node.bg_size)
+	if on:
+		_set_status("坐标系统已启用：白色网格 = 步长，黄十字 = 原点(0,0)，左下角实时显示鼠标坐标")
+	else:
+		_set_status("坐标系统已关闭")
 
 
 func _on_coord_value_changed(value: float, key: String) -> void:
@@ -540,7 +549,6 @@ func _on_canvas_click(world_pos: Vector2, mb: InputEventMouseButton) -> void:
 
 
 func _on_canvas_motion(world_pos: Vector2) -> void:
-	_update_coord_readout(world_pos)
 	var map_node := _first_map_node()
 	if map_node == null:
 		return
