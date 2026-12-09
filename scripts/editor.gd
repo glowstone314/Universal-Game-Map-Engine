@@ -282,11 +282,21 @@ func _build_right_panel() -> void:
 
 
 func _build_statusbar() -> void:
+	# 注意：不能用 PRESET_BOTTOM_WIDE 预设 + 之后设 min_size——
+	# 底边锚定控件被 min_size 撑高时会向下生长到窗口外（实测），
+	# 必须显式给 offset_top 让它向上展开
 	var bottom := PanelContainer.new()
-	bottom.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-	bottom.custom_minimum_size = Vector2(0, 32)
+	bottom.anchor_left = 0.0
+	bottom.anchor_top = 1.0
+	bottom.anchor_right = 1.0
+	bottom.anchor_bottom = 1.0
+	bottom.offset_left = 0.0
+	bottom.offset_right = 0.0
+	bottom.offset_top = -32.0
+	bottom.offset_bottom = 0.0
 	_status_label = Label.new()
 	_status_label.text = "M2：模板 / 填色 / 坐标系统（切回主菜单时自动保存）"
+	_status_label.modulate = Color(1.0, 1.0, 1.0, 0.85)
 	bottom.add_child(_status_label)
 	ui_layer.add_child(bottom)
 

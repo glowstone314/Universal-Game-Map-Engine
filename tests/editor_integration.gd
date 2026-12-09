@@ -47,6 +47,13 @@ func _run() -> void:
 	_check(map_node.coord_overlay != null and map_node.coord_overlay.is_inside_tree(), "CoordOverlay 已挂载")
 	_check(map_node.region_layer != null and map_node.region_layer.is_inside_tree(), "RegionLayer 已挂载")
 
+	# 1.5 状态栏可见性回归：曾因底边锚定 + min_size 向下生长到窗口外
+	var vp_size: Vector2 = get_viewport().get_visible_rect().size
+	var bar_rect: Rect2 = editor._status_label.get_global_rect()
+	_check(bar_rect.position.y >= 0.0 and bar_rect.end.y <= vp_size.y + 0.01
+		and bar_rect.position.x >= 0.0 and bar_rect.end.x <= vp_size.x + 0.01,
+		"状态栏在视口内 %s（视口 %s）" % [bar_rect, vp_size])
+
 	# 2. 背景导入 + 吸管采样
 	var img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
 	img.fill(Color(1.0, 0.0, 0.0))
