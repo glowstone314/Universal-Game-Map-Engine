@@ -80,6 +80,33 @@ func _run() -> void:
 	if not resume_ok:
 		_failures += 1
 
+	# 6. 缩放过渡动画：锚点不动 + 收敛到目标 + 平移取消
+	cam.global_position = Vector2(500, 300)
+	cam.zoom = Vector2.ONE
+	cam._target_zoom = Vector2.ONE
+	cam.rotation = 0.0
+	var mouse_screen := Vector2(200, 200)
+	cam._zoom_at(1.15, mouse_screen)
+	_check(cam._zoom_animating, "滚轮后进入缩放动画")
+	var anchor_before: Vector2 = cam._zoom_anchor_world
+	for i in 120:
+		cam._process(1.0 / 60.0)
+	_check(not cam._zoom_animating, "缩放动画收敛结束")
+	_check(cam.zoom.is_equal_approx(Vector2(1.15, 1.15)), "最终缩放 = 目标值 %s" % cam.zoom)
+	var center2: Vector2 = cam.get_viewport().get_visible_rect().size * 0.5
+	var anchor_now: Vector2 = cam._screen_offset_to_world(mouse_screen - center2)
+	_check(anchor_now.distance_to(anchor_before) < 0.01, "锚点世界坐标保持不动")
+	cam._zoom_at(1.15, mouse_screen)
+	_check(cam._target_zoom.is_equal_approx(Vector2(1.3225, 1.3225)), "连续滚轮目标累乘")
+	var mmb := InputEventMouseButton.new()
+	mmb.button_index = MOUSE_BUTTON_MIDDLE
+	mmb.pressed = true
+	cam._unhandled_input(mmb)
+	_check(not cam._zoom_animating and cam.zoom.is_equal_approx(Vector2(1.3225, 1.3225)),
+		"平移立即落到目标缩放")
+	mmb.pressed = false
+	cam._unhandled_input(mmb)
+
 	if _failures == 0:
 		print("CAMERA PROBE: ALL PASS")
 		quit(0)
@@ -89,4 +116,12 @@ func _run() -> void:
 
 
 func _fail(msg: String) -> void:
+	_failures += 1
 	print("FAIL: %s" % msg)
+
+
+func _check(cond: bool, msg: String) -> void:
+	if cond:
+		print("PASS: %s" % msg)
+	else:
+		_fail(msg)
