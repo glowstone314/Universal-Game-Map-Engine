@@ -7,11 +7,18 @@ var comp_data: Dictionary
 var project_id := ""
 var parent_map: MapNode = null  # 所属地图节点，用于点击聚焦/跨地图选择
 var view_camera: Camera2D = null  # 视图旋转补偿用，由编辑器注入
+var hover_target := 1.0  # 悬停目标倍率（编辑器每帧设置：悬停 1.25 / 否则 1.0）
+var _hover_anim := 1.0   # 当前悬停倍率（过渡动画）
 
-## 视图旋转时组件保持屏幕竖直：地图/区域随视图转，图标与文字不转
-func _process(_delta: float) -> void:
+const HOVER_ANIM_SPEED := 14.0
+
+## 视图旋转时组件保持屏幕竖直：地图/区域随视图转，图标与文字不转；
+## 悬停时平滑放大到目标倍率
+func _process(delta: float) -> void:
 	if view_camera != null and is_instance_valid(view_camera) and not comp_data.is_empty():
 		global_rotation = view_camera.rotation + float(comp_data.get("rotation", 0.0))
+	_hover_anim = lerpf(_hover_anim, hover_target, 1.0 - exp(-HOVER_ANIM_SPEED * delta))
+	scale = Vector2.ONE * float(comp_data.get("scale", 1.0)) * _hover_anim
 
 var selected := false:
 	set(value):

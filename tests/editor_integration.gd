@@ -336,7 +336,9 @@ func _run() -> void:
 		"视图旋转 %f 时组件 global_rotation 对齐（差值 %f）" % [editor.camera.rotation, ang_diff])
 	editor.camera.rotation = 0.0
 
-	# 15. 设置界面：字体缩放
+	# 15. 设置界面：字体缩放（上一轮运行可能持久化了非默认值，先复位）
+	editor._apply_font_scale(1.0)
+	await get_tree().process_frame
 	_check(editor._ui_theme.default_font_size == 16, "默认主题字体基准 16")
 	editor._apply_font_scale(1.5)
 	await get_tree().process_frame
@@ -349,6 +351,37 @@ func _run() -> void:
 	editor._apply_font_scale(1.0)
 	await get_tree().process_frame
 	_check(editor._ui_theme.default_font_size == 16, "恢复默认缩放 1.0")
+
+	# 16. 悬停放大 + 注释卡片
+	editor.hover_pick_enabled = false  # 关闭自动悬停，手动驱动
+	editor._select_by_id(comp2_id)
+	var hover_comp: ComponentNode = editor.selected_node
+	editor._hovered_comp = hover_comp
+	editor._tip_add_text(hover_comp.comp_data)
+	editor._tip_add_separator(hover_comp.comp_data)
+	var tip16: Dictionary = hover_comp.comp_data["tooltip"]
+	_check((tip16["texts"] as Array).size() == 1 and (tip16["separators"] as Array).size() == 1,
+		"悬停注释数据创建（文本+分隔线）")
+	# 放大过渡动画
+	hover_comp.hover_target = editor.HOVER_SCALE
+	await get_tree().create_timer(0.5).timeout
+	_check(hover_comp.scale.x > 1.2,
+		"悬停放大动画趋近 1.25（当前 %f）" % hover_comp.scale.x)
+	# 移开：目标回落 1.0（真实运行中由编辑器每帧设置，此处手动驱动）
+	editor._hovered_comp = null
+	hover_comp.hover_target = 1.0
+	await get_tree().create_timer(0.5).timeout
+	_check(hover_comp.scale.x < 1.05,
+		"移开后缩放回落（当前 %f）" % hover_comp.scale.x)
+	# 注释卡片内容与显隐
+	editor._hovered_comp = hover_comp
+	editor._rebuild_tip_card()
+	_check(editor._tip_card.visible and editor._tip_box.get_child_count() == 2,
+		"悬停显示注释卡片（1 文本 + 1 分隔线）")
+	editor._hovered_comp = null
+	editor._rebuild_tip_card()
+	_check(not editor._tip_card.visible, "移开后隐藏注释卡片")
+	editor.hover_pick_enabled = true
 
 	# 清理
 	store.delete_project(pid)
