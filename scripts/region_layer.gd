@@ -5,6 +5,7 @@ extends Node2D
 
 var region_data: Array = []  # 指向 map_data["regions"]，引用同源
 var preview: Dictionary = {}  # {kind, color, points / a,b, width}
+var selected_id := ""  # 当前选中区域的 id（绘制编辑手柄）
 
 
 func setup(regions: Array) -> void:
@@ -27,6 +28,33 @@ func _draw() -> void:
 		_draw_region(r, false)
 	if not preview.is_empty():
 		_draw_region(preview, true)
+	if selected_id != "":
+		for r: Dictionary in region_data:
+			if String(r.get("id", "")) == selected_id:
+				_draw_handles(r)
+				break
+
+
+## 选中区域的编辑手柄：矩形 = a/b 两个对角点；多边形 = 每个顶点
+func _draw_handles(r: Dictionary) -> void:
+	var kind := String(r.get("kind", ""))
+	if kind != "rect" and kind != "polygon":
+		return
+	var cam := get_viewport().get_camera_2d()
+	var zoom := cam.zoom.x if cam != null else 1.0
+	var handle_r := 8.0 / maxf(zoom * absf(global_scale.x), 0.0001)
+	var data: Dictionary = r.get("data", {})
+	var handle_color := Color(1.0, 1.0, 1.0, 0.95)
+	var outline := Color(0.0, 0.0, 0.0, 0.8)
+	var pts := PackedVector2Array()
+	if kind == "rect":
+		pts.append(Geo.vec2(data.get("a", [0.0, 0.0])))
+		pts.append(Geo.vec2(data.get("b", [0.0, 0.0])))
+	else:
+		pts = Geo.arr_to_points(data.get("points", []))
+	for p in pts:
+		draw_circle(p, handle_r, handle_color)
+		draw_arc(p, handle_r, 0.0, TAU, 20, outline, maxf(handle_r * 0.15, 1.0), true)
 
 
 func _draw_region(r: Dictionary, is_preview: bool) -> void:

@@ -282,6 +282,50 @@ func _run() -> void:
 		"退出预览恢复编辑面板")
 	_check(editor.active_tool == editor.Tool.SELECT, "退出预览回到选择工具")
 
+	# 12. M5：组件拖动移动
+	editor._on_dim_selected(0)
+	await get_tree().process_frame
+	editor._focus_map(map2_id)
+	editor._select_by_id(comp2_id)
+	var comp_pos_before: Vector2 = editor.selected_node.position
+	editor._comp_drag_start(editor.selected_node.global_position)
+	editor._comp_drag_to(editor.selected_node.parent_map.to_global(Vector2(120.0, 80.0)))
+	editor._comp_drag_end()
+	_check(editor.selected_node.position == Vector2(120.0, 80.0), "组件拖动到新位置")
+	_check(editor.has_undo(), "拖动进入撤销历史")
+	editor._undo()
+	await get_tree().process_frame
+	var restored := Vector2.ZERO
+	for c: Dictionary in editor._current_map_data()["components"]:
+		if String(c["id"]) == comp2_id:
+			restored = Geo.vec2(c["position"])
+	_check(restored == comp_pos_before, "撤销恢复拖动前位置")
+	editor._redo()
+	await get_tree().process_frame
+
+	# 13. M5：区域几何编辑（多边形顶点拖动 + 插入顶点）
+	editor._begin_mutation("建测试区域")
+	var poly_region: Dictionary = store.new_region("polygon",
+		{"points": [[0.0, 0.0], [100.0, 0.0], [50.0, 100.0]]}, Color(1.0, 0.0, 0.0), "test")
+	editor._current_map_data()["regions"].append(poly_region)
+	editor._commit_mutation()
+	await get_tree().process_frame
+	editor.selected_region = poly_region
+	editor._selected_region_map = editor._current_map_node()
+	editor._current_map_node().region_layer.selected_id = String(poly_region["id"])
+	_check(editor._region_handle_at(editor._current_map_node().to_global(Vector2(50.0, 100.0))) == 2,
+		"多边形顶点手柄命中")
+	_check(editor._region_handle_at(editor._current_map_node().to_global(Vector2(500.0, 500.0))) == -1,
+		"远离顶点未命中")
+	editor._region_drag_start(2)
+	editor._region_drag_to(editor._current_map_node().to_global(Vector2(60.0, 150.0)))
+	editor._region_drag_end()
+	var moved_pt: Array = poly_region["data"]["points"][2]
+	_check(absf(float(moved_pt[0]) - 60.0) < 0.001 and absf(float(moved_pt[1]) - 150.0) < 0.001,
+		"顶点拖动写入数据 %s" % str(moved_pt))
+	editor._region_insert_vertex()
+	_check((poly_region["data"]["points"] as Array).size() == 4, "最长边插入顶点后共 4 个顶点")
+
 	# 清理
 	store.delete_project(pid)
 	if failures == 0:

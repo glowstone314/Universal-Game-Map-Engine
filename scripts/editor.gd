@@ -31,6 +31,18 @@ var dimension_root: Node2D
 var map_nodes: Array[MapNode] = []  # 当前维度的全部地图
 var selected_node: ComponentNode = null
 var selected_region: Dictionary = {}  # 指向 regions 数组元素的引用
+var _selected_region_map: MapNode = null  # 选中区域所属地图（区域可能在非当前地图上）
+
+# 组件拖动状态
+var _dragging_comp := false
+var _drag_moved := false
+var _drag_start_world := Vector2.ZERO
+
+# 区域几何编辑状态
+var _drag_region := false
+var _drag_region_index := -1  # rect: 0=a 1=b；polygon: 顶点下标
+var _drag_region_kind := ""
+var _drag_region_moved := false
 
 # 工具状态
 var active_tool: Tool = Tool.SELECT
@@ -122,6 +134,10 @@ func _exit_tree() -> void:
 func _process(_delta: float) -> void:
 	# 坐标读数每帧轮询，不依赖鼠标事件路由（UI 上方也能持续刷新）
 	_update_coord_readout(get_global_mouse_position())
+	# 兜底：拖拽中鼠标在 UI 上松开，release 事件被 Control 消费时在这里收尾
+	if ( _dragging_comp or _drag_region ) and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		_comp_drag_end()
+		_region_drag_end()
 
 
 # ---------- 世界 ----------
@@ -1176,6 +1192,10 @@ func _unhandled_input(event: InputEvent) -> void:
 					_on_canvas_click(get_global_mouse_position(), mb)
 			elif preview_mode:
 				camera.set_left_pan(false)
+			elif _dragging_comp:
+				_comp_drag_end()
+			elif _drag_region:
+				_region_drag_end()
 			elif active_tool == Tool.FILL_BRUSH and _brush_drawing:
 				_commit_brush()
 	elif event is InputEventMouseMotion:
@@ -1241,6 +1261,11 @@ func _on_canvas_motion(world_pos: Vector2) -> void:
 	var local := map_node.to_local(world_pos)
 	var layer := map_node.region_layer
 	match active_tool:
+		Tool.SELECT:
+			if _dragging_comp:
+				_comp_drag_to(world_pos)
+			elif _drag_region:
+				_region_drag_to(world_pos)
 		Tool.FILL_RECT:
 			if _rect_has_corner:
 				layer.preview = {
@@ -1379,14 +1404,20 @@ func _pick_color(local: Vector2, map_node: MapNode) -> void:
 
 
 func _do_select(world_pos: Vector2) -> void:
+	# 0. 已选中区域的编辑手柄优先（必须在清空选中前判定）
+	var handle := _region_handle_at(world_pos)
+	if handle >= 0:
+		_region_drag_start(handle)
+		return
 	_clear_selection()
-	# 1. 组件（跨全部地图，优先级最高）
+	# 1. 组件（跨全部地图，优先级最高）→ 选中并进入拖动
 	var comp := _pick_component(world_pos)
 	if comp != null:
 		comp.selected = true
 		selected_node = comp
 		if comp.parent_map != null:
 			_focus_map(comp.parent_map.map_id())
+		_comp_drag_start(world_pos)
 		_rebuild_inspector()
 		return
 	# 2. 区域（跨全部地图，后画的在上层）
@@ -1395,6 +1426,9 @@ func _do_select(world_pos: Vector2) -> void:
 		var region: Dictionary = n.region_layer.region_at(n.to_local(world_pos))
 		if not region.is_empty():
 			selected_region = region
+			_selected_region_map = n
+			n.region_layer.selected_id = String(region["id"])
+			n.region_layer.queue_redraw()
 			_focus_map(n.map_id())
 			_rebuild_inspector()
 			return
@@ -1403,6 +1437,114 @@ func _do_select(world_pos: Vector2) -> void:
 	if hit != null:
 		_focus_map(hit.map_id())
 	_rebuild_inspector()
+
+
+# ---------- 组件拖动 ----------
+
+func _comp_drag_start(world_pos: Vector2) -> void:
+	_dragging_comp = true
+	_drag_moved = false
+	_drag_start_world = world_pos
+	_begin_mutation("移动组件")
+
+
+func _comp_drag_to(world_pos: Vector2) -> void:
+	if selected_node == null or not is_instance_valid(selected_node) or selected_node.parent_map == null:
+		return
+	var local := selected_node.parent_map.to_local(world_pos)
+	selected_node.comp_data["position"] = [local.x, local.y]
+	selected_node.position = local
+	if not _drag_moved and world_pos.distance_to(_drag_start_world) * camera.zoom.x > 4.0:
+		_drag_moved = true
+
+
+func _comp_drag_end() -> void:
+	if not _dragging_comp:
+		return
+	_dragging_comp = false
+	if _drag_moved:
+		_commit_mutation()
+		_rebuild_inspector()
+
+
+# ---------- 区域几何编辑 ----------
+
+## 世界坐标下命中选中区域的编辑手柄：rect 返回 0(a)/1(b)，polygon 返回顶点下标，未命中 -1
+func _region_handle_at(world_pos: Vector2) -> int:
+	if selected_region.is_empty() or _selected_region_map == null or not is_instance_valid(_selected_region_map):
+		return -1
+	var kind := String(selected_region.get("kind", ""))
+	if kind != "rect" and kind != "polygon":
+		return -1
+	var radius := 10.0 / maxf(camera.zoom.x, 0.0001)
+	var local := _selected_region_map.to_local(world_pos)
+	var data: Dictionary = selected_region["data"]
+	if kind == "rect":
+		if local.distance_to(Geo.vec2(data.get("a", [0.0, 0.0]))) <= radius:
+			return 0
+		if local.distance_to(Geo.vec2(data.get("b", [0.0, 0.0]))) <= radius:
+			return 1
+		return -1
+	var pts := Geo.arr_to_points(data.get("points", []))
+	for i in pts.size():
+		if local.distance_to(pts[i]) <= radius:
+			return i
+	return -1
+
+
+func _region_drag_start(handle_index: int) -> void:
+	_drag_region = true
+	_drag_region_index = handle_index
+	_drag_region_kind = String(selected_region.get("kind", ""))
+	_drag_region_moved = false
+	_drag_start_world = get_global_mouse_position()
+	_begin_mutation("编辑区域")
+
+
+func _region_drag_to(world_pos: Vector2) -> void:
+	if selected_region.is_empty() or _selected_region_map == null or not is_instance_valid(_selected_region_map):
+		return
+	var local := _selected_region_map.to_local(world_pos)
+	var data: Dictionary = selected_region["data"]
+	if _drag_region_kind == "rect":
+		data["a" if _drag_region_index == 0 else "b"] = [local.x, local.y]
+	else:
+		var pts: Array = data["points"]
+		pts[_drag_region_index] = [local.x, local.y]
+	if not _drag_region_moved and world_pos.distance_to(_drag_start_world) * camera.zoom.x > 4.0:
+		_drag_region_moved = true
+	_selected_region_map.region_layer.queue_redraw()
+
+
+func _region_drag_end() -> void:
+	if not _drag_region:
+		return
+	_drag_region = false
+	if _drag_region_moved:
+		_commit_mutation()
+
+
+## 多边形选中时：在最长边中点插入一个顶点（可撤销）
+func _region_insert_vertex() -> void:
+	if selected_region.is_empty() or String(selected_region.get("kind", "")) != "polygon":
+		return
+	var arr: Array = selected_region["data"].get("points", [])
+	if arr.size() < 3:
+		return
+	var pts := Geo.arr_to_points(arr)
+	var best_i := 0
+	var best_len := -1.0
+	for i in pts.size():
+		var edge_len := pts[i].distance_to(pts[(i + 1) % pts.size()])
+		if edge_len > best_len:
+			best_len = edge_len
+			best_i = i
+	var mid := (pts[best_i] + pts[(best_i + 1) % pts.size()]) * 0.5
+	_begin_mutation("插入顶点")
+	arr.insert(best_i + 1, [mid.x, mid.y])
+	_commit_mutation()
+	if _selected_region_map != null and is_instance_valid(_selected_region_map):
+		_selected_region_map.region_layer.queue_redraw()
 
 
 ## 点在哪张地图的背景范围内（从后往前，后建的在上）
@@ -1544,7 +1686,11 @@ func _clear_selection() -> void:
 	if selected_node != null and is_instance_valid(selected_node):
 		selected_node.selected = false
 	selected_node = null
+	if not selected_region.is_empty() and _selected_region_map != null and is_instance_valid(_selected_region_map):
+		_selected_region_map.region_layer.selected_id = ""
+		_selected_region_map.region_layer.queue_redraw()
 	selected_region = {}
+	_selected_region_map = null
 
 
 func _select_by_id(comp_id: String) -> void:
@@ -1728,6 +1874,16 @@ func _build_region_inspector() -> void:
 	color_btn.color_changed.connect(_on_region_color_changed)
 	_inspector_box.add_child(color_btn)
 
+	var kind := String(region.get("kind", ""))
+	if kind == "rect":
+		_inspector_box.add_child(_hint_label("拖动区域上的两个白色角点调整大小"))
+	elif kind == "polygon":
+		_inspector_box.add_child(_hint_label("拖动白色圆点移动顶点"))
+		var insert_btn := Button.new()
+		insert_btn.text = "+ 在最长边中点插入顶点"
+		insert_btn.pressed.connect(_region_insert_vertex)
+		_inspector_box.add_child(insert_btn)
+
 
 func _text_row(comp: Dictionary, index: int) -> Control:
 	var row := HBoxContainer.new()
@@ -1889,7 +2045,12 @@ func _delete_selected_region() -> void:
 		return
 	var target_id := String(selected_region["id"])
 	_begin_mutation("删除区域")
-	var regions: Array = _current_map_data()["regions"]
+	# 区域可能在非当前地图上，从其所属地图删除
+	var regions: Array
+	if _selected_region_map != null and is_instance_valid(_selected_region_map):
+		regions = _selected_region_map.map_data["regions"]
+	else:
+		regions = _current_map_data()["regions"]
 	for i in regions.size():
 		if String(regions[i]["id"]) == target_id:
 			regions.remove_at(i)
