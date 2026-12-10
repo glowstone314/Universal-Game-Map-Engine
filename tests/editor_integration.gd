@@ -254,6 +254,34 @@ func _run() -> void:
 					jump_alive = (c.get("jump") != null)
 	_check(not jump_alive, "删除目标地图后指向它的跳转被清空")
 
+	# 11. M4：预览模式（隐藏面板 / 左键拖拽授权 / 点击跳转标记导航）
+	editor._on_dim_selected(0)
+	await get_tree().process_frame
+	editor._focus_map(map2_id)
+	editor._select_by_id(comp2_id)
+	editor._on_jump_toggled(true)
+	var jump11: Dictionary = editor.selected_node.comp_data["jump"]
+	editor._begin_mutation("修改跳转目标")
+	jump11["map_id"] = map1_id  # 指向同维度的地图 1
+	editor._commit_mutation()
+	var comp_world: Vector2 = editor.selected_node.global_position
+	editor._set_preview_mode(true)
+	_check(editor.preview_mode == true, "进入预览模式")
+	_check(editor._left_panel.visible == false and editor._right_panel.visible == false,
+		"预览下编辑面板隐藏")
+	_check(editor.selected_node == null, "进入预览清空选中")
+	# 点击跳转标记 → 导航到地图 1
+	editor._on_preview_click(comp_world)
+	await get_tree().process_frame
+	_check(editor.current_map_id == map1_id, "预览点击跳转标记 → 切换到目标地图")
+	# 点击空白处 → 仅授权平移，不切图
+	editor._on_preview_click(Vector2(-99999.0, -99999.0))
+	_check(editor.current_map_id == map1_id, "预览点击空白不切图")
+	editor._set_preview_mode(false)
+	_check(editor.preview_mode == false and editor._left_panel.visible == true,
+		"退出预览恢复编辑面板")
+	_check(editor.active_tool == editor.Tool.SELECT, "退出预览回到选择工具")
+
 	# 清理
 	store.delete_project(pid)
 	if failures == 0:

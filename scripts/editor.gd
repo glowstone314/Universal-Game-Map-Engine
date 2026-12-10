@@ -49,6 +49,10 @@ var ui_layer: CanvasLayer
 var title_label: Label
 var _status_label: Label
 var _inspector_box: VBoxContainer
+var _left_panel: PanelContainer
+var _right_panel: PanelContainer
+var _mode_btn: Button
+var preview_mode := false  # M4：预览模式（看图 + 跳转导航，隐藏编辑面板）
 var _template_box: VBoxContainer
 var _template_name_input: LineEdit
 var _new_template_dialog: AcceptDialog
@@ -228,6 +232,12 @@ func _build_topbar() -> void:
 	title_label.add_theme_font_size_override("font_size", 18)
 	title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top_box.add_child(title_label)
+	_mode_btn = Button.new()
+	_mode_btn.text = "预览"
+	_mode_btn.toggle_mode = true
+	_mode_btn.tooltip_text = "预览模式：看图 + 点击跳转标记导航（Esc 返回编辑）"
+	_mode_btn.toggled.connect(_on_mode_toggled)
+	top_box.add_child(_mode_btn)
 	var save_btn := Button.new()
 	save_btn.text = "保存 (Ctrl+S)"
 	save_btn.pressed.connect(_save_now)
@@ -486,6 +496,7 @@ func _build_left_panel() -> void:
 	left_box.add_child(_hint_label(
 		"操作说明\n\n滚轮：缩放\n中键拖拽：平移\n右键拖拽：旋转\n左键：按当前工具操作（点击地图聚焦）\nEnter/双击：结束多边形\nDelete：删除选中\nCtrl+S：保存\nCtrl+Z / Ctrl+Shift+Z：撤销 / 重做\nEsc：回到选择工具"))
 	ui_layer.add_child(left)
+	_left_panel = left
 
 	# 重命名对话框
 	_rename_dialog = AcceptDialog.new()
@@ -540,6 +551,7 @@ func _build_right_panel() -> void:
 	_inspector_box.add_theme_constant_override("separation", 6)
 	right_scroll.add_child(_inspector_box)
 	ui_layer.add_child(right)
+	_right_panel = right
 
 
 func _build_statusbar() -> void:
@@ -1100,6 +1112,55 @@ func _refresh_calib_list() -> void:
 		_calib_box.add_child(row)
 
 
+# ---------- 预览模式 ----------
+
+func _on_mode_toggled(on: bool) -> void:
+	_set_preview_mode(on)
+
+
+func _set_preview_mode(on: bool) -> void:
+	if preview_mode == on:
+		return
+	preview_mode = on
+	_mode_btn.set_pressed_no_signal(on)
+	_mode_btn.text = "编辑" if on else "预览"
+	_left_panel.visible = not on
+	_right_panel.visible = not on
+	camera.set_left_pan(false)
+	_cancel_tool_progress()
+	_clear_selection()
+	if on:
+		_set_status("预览模式：滚轮缩放 / 左键或中键拖拽 / 右键旋转 / 点击绿色跳转标记导航（Esc 返回编辑）")
+	else:
+		_set_tool(Tool.SELECT)
+		_rebuild_inspector()
+
+
+## 预览下左键点击：命中跳转标记 → 导航；未命中 → 开始拖拽平移
+func _on_preview_click(world_pos: Vector2) -> void:
+	var comp := _pick_jump_component(world_pos)
+	if comp != null:
+		camera.set_left_pan(false)
+		_goto_jump_target(comp.comp_data["jump"])
+	else:
+		camera.set_left_pan(true)
+
+
+func _pick_jump_component(world_pos: Vector2) -> ComponentNode:
+	var threshold := SELECT_THRESHOLD / maxf(camera.zoom.x, 0.0001)
+	var best: ComponentNode = null
+	var best_dist := threshold
+	for map_node in map_nodes:
+		for comp_node in map_node.component_nodes:
+			if comp_node.comp_data.get("jump") == null:
+				continue
+			var d := comp_node.global_position.distance_to(world_pos)
+			if d < best_dist:
+				best_dist = d
+				best = comp_node
+	return best
+
+
 # ---------- 画布交互 ----------
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -1109,7 +1170,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_LEFT:
 			if mb.pressed:
-				_on_canvas_click(get_global_mouse_position(), mb)
+				if preview_mode:
+					_on_preview_click(get_global_mouse_position())
+				else:
+					_on_canvas_click(get_global_mouse_position(), mb)
+			elif preview_mode:
+				camera.set_left_pan(false)
 			elif active_tool == Tool.FILL_BRUSH and _brush_drawing:
 				_commit_brush()
 	elif event is InputEventMouseMotion:
@@ -1126,8 +1192,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			_undo()
 		elif key.keycode == KEY_DELETE:
 			_delete_selected()
-		elif key.keycode == KEY_ESCAPE and active_tool != Tool.SELECT:
-			_set_tool(Tool.SELECT)
+		elif key.keycode == KEY_ESCAPE:
+			if preview_mode:
+				_set_preview_mode(false)
+			elif active_tool != Tool.SELECT:
+				_set_tool(Tool.SELECT)
 		elif (key.keycode == KEY_ENTER or key.keycode == KEY_KP_ENTER) and active_tool == Tool.FILL_POLY:
 			_finish_poly()
 

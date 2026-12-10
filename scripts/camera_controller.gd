@@ -22,10 +22,17 @@ func _ready() -> void:
 func _process(_delta: float) -> void:
 	# 兜底：鼠标在 UI 面板上松开时，按键释放事件会被 Control 消费，
 	# _unhandled_input 收不到，导致拖拽标志卡死、地图跟着鼠标走。
-	if _panning and not Input.is_mouse_button_pressed(MOUSE_BUTTON_MIDDLE):
+	# （预览模式下左键也参与平移，故一并检测）
+	if _panning and not Input.is_mouse_button_pressed(MOUSE_BUTTON_MIDDLE) \
+			and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		_panning = false
 	if _rotating and not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
 		_rotating = false
+
+
+## 由编辑器驱动的左键平移（预览模式专用）：命中跳转标记时不启动
+func set_left_pan(active: bool) -> void:
+	_panning = active
 
 
 func _unhandled_input(event: InputEvent) -> void:
