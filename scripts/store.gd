@@ -6,15 +6,43 @@ extends Node
 ##   assets/      — 导入的图片资源（数据中只存相对路径，保证目录迁移不失效）
 
 const PROJECTS_ROOT := "user://projects"
+const SETTINGS_FILE := "user://editor_settings.json"
 const FORMAT_VERSION := 1
 
 ## 当前在编辑器中打开的项目 id；空串表示未选
 var current_project_id := ""
 
+## 编辑器全局设置（跨项目共享）：界面字体缩放等
+var editor_settings: Dictionary = {"ui_font_scale": 1.0}
+
 
 func _ready() -> void:
 	randomize()
 	DirAccess.make_dir_recursive_absolute(_projects_root_abs())
+	_load_editor_settings()
+
+
+# ---------- 编辑器设置 ----------
+
+func _load_editor_settings() -> void:
+	var data := _read_json(SETTINGS_FILE)
+	if data.is_empty():
+		return
+	for key: String in data.keys():
+		editor_settings[key] = data[key]
+
+
+func save_editor_settings() -> void:
+	_write_json(SETTINGS_FILE, editor_settings)
+
+
+func get_ui_font_scale() -> float:
+	return clampf(float(editor_settings.get("ui_font_scale", 1.0)), 0.5, 3.0)
+
+
+func set_ui_font_scale(v: float) -> void:
+	editor_settings["ui_font_scale"] = clampf(v, 0.5, 3.0)
+	save_editor_settings()
 
 
 # ---------- 路径 ----------

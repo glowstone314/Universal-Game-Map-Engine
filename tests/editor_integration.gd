@@ -336,6 +336,20 @@ func _run() -> void:
 		"视图旋转 %f 时组件 global_rotation 对齐（差值 %f）" % [editor.camera.rotation, ang_diff])
 	editor.camera.rotation = 0.0
 
+	# 15. 设置界面：字体缩放
+	_check(editor._ui_theme.default_font_size == 16, "默认主题字体基准 16")
+	editor._apply_font_scale(1.5)
+	await get_tree().process_frame
+	_check(editor._ui_theme.default_font_size == 24, "缩放 1.5 后主题字体 24")
+	_check(editor.title_label.get_theme_font_size("font_size") == 27, "标题字号 18→27")
+	_check(absf(Store.get_ui_font_scale() - 1.5) < 0.001, "缩放设置持久化到 editor_settings")
+	_check(editor._left_panel != null and editor._left_panel.visible == true,
+		"重建后编辑面板恢复可见")
+	_check(editor._status_label.text != "", "重建后状态栏就位")
+	editor._apply_font_scale(1.0)
+	await get_tree().process_frame
+	_check(editor._ui_theme.default_font_size == 16, "恢复默认缩放 1.0")
+
 	# 清理
 	store.delete_project(pid)
 	if failures == 0:

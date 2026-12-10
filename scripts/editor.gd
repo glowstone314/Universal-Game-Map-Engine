@@ -65,6 +65,14 @@ var _left_panel: PanelContainer
 var _right_panel: PanelContainer
 var _mode_btn: Button
 var preview_mode := false  # M4：预览模式（看图 + 跳转导航，隐藏编辑面板）
+
+# UI 字体缩放（设置界面可调，跨项目持久化）
+var ui_font_scale := 1.0
+var _ui_root: Control
+var _ui_theme: Theme
+var _settings_dialog: AcceptDialog
+var _settings_slider: HSlider
+var _settings_value_label: Label
 var _template_box: VBoxContainer
 var _template_name_input: LineEdit
 var _new_template_dialog: AcceptDialog
@@ -120,6 +128,7 @@ func _ready() -> void:
 	current_map_id = ""
 	_history = [project_data.duplicate(true)]
 	_history_index = 0
+	ui_font_scale = Store.get_ui_font_scale()
 	_build_world()
 	_build_ui()
 	_refresh_all()
@@ -229,13 +238,61 @@ func _focus_map(map_id: String) -> void:
 
 # ---------- UI ----------
 
+## 显式字号按缩放换算；不显式指定字号的控件走主题 default_font_size
+func _fs(size: float) -> int:
+	return int(round(size * ui_font_scale))
+
+
 func _build_ui() -> void:
 	ui_layer = CanvasLayer.new()
 	add_child(ui_layer)
-	_build_topbar()
-	_build_left_panel()
-	_build_right_panel()
-	_build_statusbar()
+	_ui_root = Control.new()
+	_ui_root.name = "UIRoot"
+	_ui_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_ui_root.mouse_filter = Control.MOUSE_FILTER_IGNORE  # 不挡画布鼠标，子面板各自接收
+	_ui_theme = Theme.new()
+	_ui_theme.default_font_size = _fs(16)
+	_ui_root.theme = _ui_theme
+	ui_layer.add_child(_ui_root)
+	_build_dialogs()
+	_build_other_dialogs()
+	_build_ui_panels()
+
+
+## 全部弹窗（只建一次，不随面板重建；主题引用 _ui_theme，缩放即时生效）
+func _build_dialogs() -> void:
+	# 设置对话框
+	_settings_dialog = AcceptDialog.new()
+	_settings_dialog.title = "设置"
+	_settings_dialog.ok_button_text = "应用"
+	var settings_box := VBoxContainer.new()
+	settings_box.add_theme_constant_override("separation", 10)
+	settings_box.theme = _ui_theme
+	var scale_label := Label.new()
+	scale_label.text = "界面字体缩放（0.5 ~ 3.0）"
+	settings_box.add_child(scale_label)
+	var scale_row := HBoxContainer.new()
+	scale_row.add_theme_constant_override("separation", 10)
+	_settings_slider = HSlider.new()
+	_settings_slider.min_value = 0.5
+	_settings_slider.max_value = 3.0
+	_settings_slider.step = 0.05
+	_settings_slider.value = ui_font_scale
+	_settings_slider.custom_minimum_size = Vector2(280, 0)
+	_settings_slider.value_changed.connect(_on_settings_slider_changed)
+	scale_row.add_child(_settings_slider)
+	_settings_value_label = Label.new()
+	_settings_value_label.text = "%.2fx" % ui_font_scale
+	_settings_value_label.custom_minimum_size = Vector2(64, 0)
+	scale_row.add_child(_settings_value_label)
+	settings_box.add_child(scale_row)
+	var note := Label.new()
+	note.text = "点「应用」后立即生效并保存（跨项目共享）"
+	note.modulate = Color(1, 1, 1, 0.6)
+	settings_box.add_child(note)
+	_settings_dialog.add_child(settings_box)
+	_settings_dialog.confirmed.connect(_on_settings_apply)
+	add_child(_settings_dialog)
 
 
 func _build_topbar() -> void:
@@ -247,7 +304,7 @@ func _build_topbar() -> void:
 	top.add_child(top_box)
 	title_label = Label.new()
 	title_label.text = String(project_data["meta"].get("name", "项目"))
-	title_label.add_theme_font_size_override("font_size", 18)
+	title_label.add_theme_font_size_override("font_size", _fs(18))
 	title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top_box.add_child(title_label)
 	_mode_btn = Button.new()
@@ -260,11 +317,59 @@ func _build_topbar() -> void:
 	save_btn.text = "保存 (Ctrl+S)"
 	save_btn.pressed.connect(_save_now)
 	top_box.add_child(save_btn)
+	var settings_btn := Button.new()
+	settings_btn.text = "设置"
+	settings_btn.pressed.connect(func() -> void:
+		_settings_slider.set_value_no_signal(ui_font_scale)
+		_settings_value_label.text = "%.2fx" % ui_font_scale
+		_settings_dialog.popup_centered())
+	top_box.add_child(settings_btn)
 	var back_btn := Button.new()
 	back_btn.text = "回主菜单"
 	back_btn.pressed.connect(_back_to_menu)
 	top_box.add_child(back_btn)
-	ui_layer.add_child(top)
+	_ui_root.add_child(top)
+
+
+func _on_settings_slider_changed(value: float) -> void:
+	_settings_value_label.text = "%.2fx" % value
+
+
+func _on_settings_apply() -> void:
+	_apply_font_scale(_settings_slider.value)
+
+
+func _apply_font_scale(v: float) -> void:
+	ui_font_scale = clampf(v, 0.5, 3.0)
+	Store.set_ui_font_scale(ui_font_scale)
+	_ui_theme.default_font_size = _fs(16)
+	_rebuild_ui()
+
+
+## 字体缩放变更后重建全部面板并回填数据
+func _rebuild_ui() -> void:
+	for child in _ui_root.get_children():
+		_ui_root.remove_child(child)
+		child.queue_free()
+	_build_ui_panels()
+	_sync_map_ui()
+	var map_node := _current_map_node()
+	if map_node != null:
+		_refresh_coord_ui(map_node, map_node.map_data.get("coordinate_system", {}))
+	_refresh_calib_list()
+	_refresh_templates()
+	_rebuild_inspector()
+	_left_panel.visible = not preview_mode
+	_right_panel.visible = not preview_mode
+	if preview_mode:
+		_set_status("预览模式：滚轮缩放 / 左键或中键拖拽 / 右键旋转 / 点击绿色跳转标记导航（Esc 返回编辑）")
+
+
+func _build_ui_panels() -> void:
+	_build_topbar()
+	_build_left_panel()
+	_build_right_panel()
+	_build_statusbar()
 
 
 func _build_left_panel() -> void:
@@ -280,6 +385,7 @@ func _build_left_panel() -> void:
 	left_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	left_box.add_theme_constant_override("separation", 8)
 	left_scroll.add_child(left_box)
+	_coord_spins.clear()
 
 	# —— 维度 / 地图管理 ——
 	_section_header_into(left_box, "维度")
@@ -420,22 +526,6 @@ func _build_left_panel() -> void:
 	_template_box.add_theme_constant_override("separation", 4)
 	left_box.add_child(_template_box)
 
-	# 存为模板对话框
-	_new_template_dialog = AcceptDialog.new()
-	_new_template_dialog.title = "存为模板"
-	_new_template_dialog.ok_button_text = "保存"
-	var tpl_dialog_box := VBoxContainer.new()
-	var tpl_dialog_label := Label.new()
-	tpl_dialog_label.text = "模板名称："
-	tpl_dialog_box.add_child(tpl_dialog_label)
-	_template_name_input = LineEdit.new()
-	_template_name_input.placeholder_text = "物资点 / 传送点 / BOSS 房间…"
-	_template_name_input.custom_minimum_size = Vector2(320, 0)
-	tpl_dialog_box.add_child(_template_name_input)
-	_new_template_dialog.add_child(tpl_dialog_box)
-	_new_template_dialog.confirmed.connect(_on_create_template_confirmed)
-	add_child(_new_template_dialog)
-
 	# —— 坐标系统 ——
 	_section_header_into(left_box, "坐标系统")
 	var map_data := _current_map_data()
@@ -480,11 +570,38 @@ func _build_left_panel() -> void:
 	_calib_box.add_theme_constant_override("separation", 4)
 	left_box.add_child(_calib_box)
 
+	left_box.add_child(_hint_label(
+		"操作说明\n\n滚轮：缩放\n中键拖拽：平移\n右键拖拽：旋转\n左键：按当前工具操作（点击地图聚焦）\nEnter/双击：结束多边形\nDelete：删除选中\nCtrl+S：保存\nCtrl+Z / Ctrl+Shift+Z：撤销 / 重做\nEsc：回到选择工具"))
+	_ui_root.add_child(left)
+	_left_panel = left
+
+
+## 全部弹窗（只建一次，不随面板重建；主题引用 _ui_theme，缩放即时生效）
+## 模板/标定/重命名/删除确认弹窗（只建一次，不随面板重建）
+func _build_other_dialogs() -> void:
+	# 存为模板对话框
+	_new_template_dialog = AcceptDialog.new()
+	_new_template_dialog.title = "存为模板"
+	_new_template_dialog.ok_button_text = "保存"
+	var tpl_dialog_box := VBoxContainer.new()
+	tpl_dialog_box.theme = _ui_theme
+	var tpl_dialog_label := Label.new()
+	tpl_dialog_label.text = "模板名称："
+	tpl_dialog_box.add_child(tpl_dialog_label)
+	_template_name_input = LineEdit.new()
+	_template_name_input.placeholder_text = "物资点 / 传送点 / BOSS 房间…"
+	_template_name_input.custom_minimum_size = Vector2(320, 0)
+	tpl_dialog_box.add_child(_template_name_input)
+	_new_template_dialog.add_child(tpl_dialog_box)
+	_new_template_dialog.confirmed.connect(_on_create_template_confirmed)
+	add_child(_new_template_dialog)
+
 	# 标定对话框
 	_calib_dialog = AcceptDialog.new()
 	_calib_dialog.title = "标定坐标点"
 	_calib_dialog.ok_button_text = "标定"
 	var calib_dialog_box := VBoxContainer.new()
+	calib_dialog_box.theme = _ui_theme
 	var calib_dialog_label := Label.new()
 	calib_dialog_label.text = "该点在游戏中的坐标："
 	calib_dialog_box.add_child(calib_dialog_label)
@@ -511,16 +628,12 @@ func _build_left_panel() -> void:
 	_calib_dialog.confirmed.connect(_on_calib_confirmed)
 	add_child(_calib_dialog)
 
-	left_box.add_child(_hint_label(
-		"操作说明\n\n滚轮：缩放\n中键拖拽：平移\n右键拖拽：旋转\n左键：按当前工具操作（点击地图聚焦）\nEnter/双击：结束多边形\nDelete：删除选中\nCtrl+S：保存\nCtrl+Z / Ctrl+Shift+Z：撤销 / 重做\nEsc：回到选择工具"))
-	ui_layer.add_child(left)
-	_left_panel = left
-
 	# 重命名对话框
 	_rename_dialog = AcceptDialog.new()
 	_rename_dialog.title = "重命名"
 	_rename_dialog.ok_button_text = "确定"
 	var ren_box := VBoxContainer.new()
+	ren_box.theme = _ui_theme
 	var ren_label := Label.new()
 	ren_label.text = "新名称："
 	ren_box.add_child(ren_label)
@@ -534,7 +647,7 @@ func _build_left_panel() -> void:
 	# 删除地图 / 维度确认框
 	_delete_map_dialog = ConfirmationDialog.new()
 	_delete_map_dialog.title = "删除地图"
-	_delete_map_dialog.dialog_text = "删除地图「%s」？指向它的跳转将被清空（Ctrl+Z 可撤销）。" % String(map_data["name"])
+	_delete_map_dialog.dialog_text = "删除该地图？指向它的跳转将被清空（Ctrl+Z 可撤销）。"
 	_delete_map_dialog.ok_button_text = "删除"
 	_delete_map_dialog.confirmed.connect(_on_delete_map_confirmed)
 	add_child(_delete_map_dialog)
@@ -603,7 +716,7 @@ func _hint_label(text: String) -> Label:
 func _section_header_into(box: VBoxContainer, text: String) -> void:
 	var label := Label.new()
 	label.text = text
-	label.add_theme_font_size_override("font_size", 16)
+	label.add_theme_font_size_override("font_size", _fs(16))
 	box.add_child(label)
 
 
@@ -1741,7 +1854,7 @@ func _build_component_inspector() -> void:
 
 	var title := Label.new()
 	title.text = "组件"
-	title.add_theme_font_size_override("font_size", 18)
+	title.add_theme_font_size_override("font_size", _fs(18))
 	_inspector_box.add_child(title)
 
 	var actions := HBoxContainer.new()
@@ -1858,7 +1971,7 @@ func _build_region_inspector() -> void:
 
 	var title := Label.new()
 	title.text = "区域（%s）" % String(region.get("kind", "?"))
-	title.add_theme_font_size_override("font_size", 18)
+	title.add_theme_font_size_override("font_size", _fs(18))
 	_inspector_box.add_child(title)
 
 	_inspector_box.add_child(_del_button(_delete_selected_region))

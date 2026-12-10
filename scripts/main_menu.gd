@@ -7,9 +7,16 @@ var _list_box: VBoxContainer
 var _new_dialog: AcceptDialog
 var _name_input: LineEdit
 var _delete_target := ""
+var _font_scale := 1.0
+
+
+## 显式字号按用户设置的字体缩放换算
+func _fs(size: float) -> int:
+	return int(round(size * _font_scale))
 
 
 func _ready() -> void:
+	_font_scale = Store.get_ui_font_scale()
 	_build_ui()
 	_refresh_list()
 
@@ -39,7 +46,7 @@ func _build_ui() -> void:
 
 	var title := Label.new()
 	title.text = "通用游戏地图引擎"
-	title.add_theme_font_size_override("font_size", 28)
+	title.add_theme_font_size_override("font_size", _fs(28))
 	vbox.add_child(title)
 
 	var new_btn := Button.new()
@@ -91,7 +98,7 @@ func _make_row(info: Dictionary) -> Control:
 	text_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var name_label := Label.new()
 	name_label.text = String(info["name"])
-	name_label.add_theme_font_size_override("font_size", 18)
+	name_label.add_theme_font_size_override("font_size", _fs(18))
 	text_box.add_child(name_label)
 	var time_label := Label.new()
 	time_label.text = "最后修改：%s" % _format_time(int(info["modified_at"]))
