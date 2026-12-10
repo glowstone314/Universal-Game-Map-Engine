@@ -10,6 +10,7 @@ const ROTATE_SPEED := 0.005  # 弧度/像素
 
 var _panning := false
 var _rotating := false
+var _raw_rotation := 0.0  # 未吸附的累计旋转角（Shift 松开后从它继续）
 
 
 func _ready() -> void:
@@ -51,7 +52,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		if _panning:
 			global_position -= (mm.relative / zoom).rotated(rotation)
 		elif _rotating:
-			rotation += mm.relative.x * ROTATE_SPEED
+			# 按住 Shift：吸附到 45° 整数倍（累计原始角，跨过 22.5° 边界跳变）
+			_raw_rotation += mm.relative.x * ROTATE_SPEED
+			if mm.shift_pressed:
+				rotation = snappedf(_raw_rotation, PI / 4.0)
+			else:
+				rotation = _raw_rotation
 
 
 ## 以 screen_pos（屏幕坐标）为不动点缩放视图

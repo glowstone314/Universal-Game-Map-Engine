@@ -326,6 +326,16 @@ func _run() -> void:
 	editor._region_insert_vertex()
 	_check((poly_region["data"]["points"] as Array).size() == 4, "最长边插入顶点后共 4 个顶点")
 
+	# 14. 视图旋转时组件保持屏幕竖直（相机旋转补偿）
+	editor.camera.rotation = 0.7
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var upright_comp: ComponentNode = editor._current_map_node().component_nodes[0]
+	var ang_diff: float = wrapf(upright_comp.global_rotation - editor.camera.rotation, -PI, PI)
+	_check(absf(ang_diff) < 0.01,
+		"视图旋转 %f 时组件 global_rotation 对齐（差值 %f）" % [editor.camera.rotation, ang_diff])
+	editor.camera.rotation = 0.0
+
 	# 清理
 	store.delete_project(pid)
 	if failures == 0:

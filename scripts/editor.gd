@@ -187,6 +187,8 @@ func _refresh_all() -> void:
 		dimension_root.add_child(node)
 		node.setup(map_data, project_id)
 		node.rebuild_components()
+		for cn: ComponentNode in node.component_nodes:
+			cn.view_camera = camera  # 视图旋转补偿：组件保持屏幕竖直
 		map_nodes.append(node)
 
 	_apply_map_z()

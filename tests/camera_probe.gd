@@ -46,6 +46,40 @@ func _run() -> void:
 		if not ok:
 			_failures += 1
 
+	# 3. 右键旋转：无 Shift 精确累计
+	var rmb := InputEventMouseButton.new()
+	rmb.button_index = MOUSE_BUTTON_RIGHT
+	rmb.pressed = true
+	cam._unhandled_input(rmb)
+	for i in 5:
+		var mm := InputEventMouseMotion.new()
+		mm.relative = Vector2(40, 0)  # 5 × 40px × 0.005 = 1.0 rad
+		mm.shift_pressed = false
+		cam._unhandled_input(mm)
+	var unshifted_ok := absf(cam.rotation - 1.0) < 0.0001
+	print("3. 无 Shift 旋转 5×40px → %f（期望 1.0，精确: %s）" % [cam.rotation, unshifted_ok])
+	if not unshifted_ok:
+		_failures += 1
+	# 4. Shift 吸附 45° 整数倍
+	for i in 8:
+		var mm2 := InputEventMouseMotion.new()
+		mm2.relative = Vector2(40, 0)
+		mm2.shift_pressed = true
+		cam._unhandled_input(mm2)
+	var snap_ok := absf(cam.rotation - snappedf(cam.rotation, PI / 4.0)) < 0.0001
+	print("4. Shift 下旋转角 = %f（45° 倍数: %s）" % [cam.rotation, snap_ok])
+	if not snap_ok:
+		_failures += 1
+	# 5. 松开 Shift：从原始累计角继续，不再吸附
+	var mm3 := InputEventMouseMotion.new()
+	mm3.relative = Vector2(10, 0)
+	mm3.shift_pressed = false
+	cam._unhandled_input(mm3)
+	var resume_ok := absf(cam.rotation - snappedf(cam.rotation, PI / 4.0)) > 0.0001
+	print("5. 松开 Shift 后脱离吸附（脱离: %s）" % resume_ok)
+	if not resume_ok:
+		_failures += 1
+
 	if _failures == 0:
 		print("CAMERA PROBE: ALL PASS")
 		quit(0)
