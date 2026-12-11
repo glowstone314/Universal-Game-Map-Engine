@@ -443,6 +443,21 @@ func _run() -> void:
 	_check(st17d.text.contains("4.0") and st17d.text.contains("2.5"),
 		"改坐标后映射更新（P1/P2 游戏 X 相同 → X 恒为 4.0，Y=2.5），实际: %s" % st17d.text)
 
+	# 18. 维度大背景可编辑：颜色实时更新 + 大背景图导入/移除
+	editor._on_dim_bg_color_changed(Color(0.2, 0.3, 0.4))
+	var bg18: Dictionary = editor._current_dim_data()["background"]
+	var c18 := Color(String(bg18["color"]))
+	var c18_target := Color(0.2, 0.3, 0.4)
+	_check(absf(c18.r - c18_target.r) < 0.02 and absf(c18.g - c18_target.g) < 0.02
+		and absf(c18.b - c18_target.b) < 0.02, "维度大背景颜色写入数据（hex 往返容差）")
+	_check(editor._dim_bg_node.color.is_equal_approx(Color(0.2, 0.3, 0.4)), "大背景色块实时更新")
+	editor._file_purpose = "dim_background"
+	editor._on_file_selected(tmp_path)
+	_check(String(editor._current_dim_data()["background"]["image"]) != "", "大背景图导入并写入数据")
+	editor._on_dim_bg_image_remove()
+	_check(String(editor._current_dim_data()["background"]["image"]) == "", "移除大背景图")
+	_check(editor._dim_bg_node != null and is_instance_valid(editor._dim_bg_node), "移除后底色块仍在")
+
 	# 清理
 	store.delete_project(pid)
 	if failures == 0:

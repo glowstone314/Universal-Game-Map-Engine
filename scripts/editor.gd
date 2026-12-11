@@ -112,6 +112,8 @@ var _map_pos_x: SpinBox
 var _map_pos_y: SpinBox
 var _map_rot: SpinBox
 var _map_scale: SpinBox
+var _dim_bg_color_btn: ColorPickerButton
+var _dim_bg_node: Polygon2D  # 当前维度大背景色块（颜色实时更新）
 var _delete_map_dialog: ConfirmationDialog
 var _delete_dim_dialog: ConfirmationDialog
 var _rename_dialog: AcceptDialog
@@ -222,6 +224,7 @@ func _refresh_all() -> void:
 		Vector2(-s, -s), Vector2(s, -s), Vector2(s, s), Vector2(-s, s),
 	])
 	dim_bg.color = Color(String(bg_info.get("color", "#1c1c26")))
+	_dim_bg_node = dim_bg
 	dimension_root.add_child(dim_bg)
 	var dim_img := String(bg_info.get("image", ""))
 	if dim_img != "":
@@ -514,6 +517,30 @@ func _build_left_panel() -> void:
 	dim_btn_row.add_child(del_dim_btn)
 	left_box.add_child(dim_btn_row)
 
+	# 维度大背景（颜色 + 可选背景图）
+	var dim_bg_row := HBoxContainer.new()
+	dim_bg_row.add_theme_constant_override("separation", 8)
+	var dim_bg_label := Label.new()
+	dim_bg_label.text = "大背景"
+	dim_bg_row.add_child(dim_bg_label)
+	_dim_bg_color_btn = ColorPickerButton.new()
+	var dim_bg_info: Dictionary = _current_dim_data().get("background", {})
+	_dim_bg_color_btn.color = Color(String(dim_bg_info.get("color", "#1c1c26")))
+	_dim_bg_color_btn.custom_minimum_size = Vector2(48, 28)
+	_dim_bg_color_btn.color_changed.connect(_on_dim_bg_color_changed)
+	dim_bg_row.add_child(_dim_bg_color_btn)
+	var dim_bg_import_btn := Button.new()
+	dim_bg_import_btn.text = "导入图"
+	dim_bg_import_btn.tooltip_text = "导入维度大背景图（铺在所有地图底下）"
+	dim_bg_import_btn.pressed.connect(_open_file_dialog.bind("dim_background"))
+	dim_bg_row.add_child(dim_bg_import_btn)
+	left_box.add_child(dim_bg_row)
+	var dim_bg_remove_btn := Button.new()
+	dim_bg_remove_btn.text = "移除大背景图"
+	dim_bg_remove_btn.tooltip_text = "清空维度大背景图（保留底色）"
+	dim_bg_remove_btn.pressed.connect(_on_dim_bg_image_remove)
+	left_box.add_child(dim_bg_remove_btn)
+
 	_section_header_into(left_box, "地图")
 	_map_option = OptionButton.new()
 	_map_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -568,11 +595,6 @@ func _build_left_panel() -> void:
 	map_img_btn.tooltip_text = "导入当前地图的图片作为其背景"
 	map_img_btn.pressed.connect(_open_file_dialog.bind("background"))
 	left_box.add_child(map_img_btn)
-	var dim_bg_btn := Button.new()
-	dim_bg_btn.text = "导入维度大背景"
-	dim_bg_btn.tooltip_text = "导入整个维度的大背景图（所有地图都铺在它上面）"
-	dim_bg_btn.pressed.connect(_open_file_dialog.bind("dim_background"))
-	left_box.add_child(dim_bg_btn)
 
 	# —— 工具 ——
 	_section_header_into(left_box, "工具")
@@ -992,9 +1014,26 @@ func _null_jumps_to_map(map_id: String) -> void:
 					c["jump"] = null
 
 
+## 维度大背景：颜色实时更新（拾色器拖动，不进历史）
+func _on_dim_bg_color_changed(color: Color) -> void:
+	_current_dim_data()["background"]["color"] = color.to_html(false)
+	if _dim_bg_node != null and is_instance_valid(_dim_bg_node):
+		_dim_bg_node.color = color
+
+
+## 移除维度大背景图（保留底色）
+func _on_dim_bg_image_remove() -> void:
+	_current_dim_data()["background"]["image"] = ""
+	_refresh_all()
+	_set_status("已移除维度大背景图（仅剩底色）")
+
+
 func _sync_map_ui() -> void:
 	if _dim_option == null:
 		return
+	if _dim_bg_color_btn != null:
+		var bg_info: Dictionary = _current_dim_data().get("background", {})
+		_dim_bg_color_btn.color = Color(String(bg_info.get("color", "#1c1c26")))
 	var dims: Array = project_data.get("dimensions", [])
 	_dim_option.clear()
 	var dim_idx := -1
