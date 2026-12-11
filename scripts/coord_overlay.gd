@@ -1,20 +1,15 @@
 class_name CoordOverlay
 extends Node2D
-## 坐标系统覆盖层：背景图上按 origin + step 画参考网格，origin 处画十字标记。
-## 仅在 coordinate_system.enabled 时可见。
+## 坐标系统覆盖层：原点十字 + 轴方向箭头 + 标定点标记（不画网格，地图无蒙层）。
+## 轴方向箭头由两个标定点自动推导；仅在 coordinate_system.enabled 时可见。
 
 var enabled := false
-var origin := Vector2.ZERO
-var step := Vector2(100.0, 100.0)
+var origin := Vector2.ZERO  # 纯视觉锚点：只标记坐标轴方向，不参与映射计算
 var bg_size := Vector2.ZERO
 var calib_points: Array = []  # 标定点 [{pixel, game}, ...]
-var dir_x := 1  # 轴方向：1=右  -1=左
-var dir_y := 1  # 轴方向：1=下  -1=上
-var swapped := false  # XY 互换：游戏 X 沿屏幕纵向、游戏 Y 沿屏幕横向
-var show_grid := false  # 网格参考线（默认不画：用户要求地图上无半透明蒙层）
+var axis_x_pixel_dir := Vector2.RIGHT  # +游戏X 的像素方向（由两点标定自动推导）
+var axis_y_pixel_dir := Vector2.DOWN   # +游戏Y 的像素方向
 
-const GRID_COLOR := Color(1.0, 1.0, 1.0, 0.25)
-const GRID_WIDTH := 1.5
 const ORIGIN_COLOR := Color(1.0, 0.9, 0.3, 0.9)
 const AXIS_X_COLOR := Color(0.4, 0.8, 1.0, 0.9)
 const AXIS_Y_COLOR := Color(0.5, 1.0, 0.5, 0.9)
@@ -23,45 +18,46 @@ const AXIS_Y_COLOR := Color(0.5, 1.0, 0.5, 0.9)
 func configure(cs: Dictionary, map_bg_size: Vector2) -> void:
 	enabled = bool(cs.get("enabled", false))
 	var o: Array = cs.get("origin", [0.0, 0.0])
-	var s: Array = cs.get("step", [100.0, 100.0])
 	origin = Vector2(float(o[0]), float(o[1]))
-	step = Vector2(maxf(float(s[0]), 1.0), maxf(float(s[1]), 1.0))
 	bg_size = map_bg_size
 	calib_points = cs.get("calibration_points", [])
-	var ax: Dictionary = cs.get("axis", {"x": 1, "y": 1})
-	dir_x = int(ax.get("x", 1))
-	dir_y = int(ax.get("y", 1))
-	swapped = bool(ax.get("swapped", false))
+	var ax: Dictionary = cs.get("axis", {"x": 1, "y": 1, "swapped": false})
+	var swapped: bool = bool(ax.get("swapped", false))
+	# 轴方向箭头：优先由两个标定点推导（游戏坐标增大的像素方向）；
+	# 不足两点时退回 axis 标志（默认右/下）
+	axis_x_pixel_dir = Vector2(float(int(ax.get("x", 1))), 0.0)
+	axis_y_pixel_dir = Vector2(0.0, float(int(ax.get("y", 1))))
+	if calib_points.size() >= 2:
+		var p1 := Geo.vec2(calib_points[0]["pixel"])
+		var p2 := Geo.vec2(calib_points[1]["pixel"])
+		var g1 := Geo.vec2(calib_points[0]["game"])
+		var g2 := Geo.vec2(calib_points[1]["game"])
+		var dgx := g2.x - g1.x
+		var dgy := g2.y - g1.y
+		if swapped:
+			if absf(dgx) > 0.0001:
+				axis_x_pixel_dir = Vector2(0.0, signf((p2.y - p1.y) / dgx))
+			if absf(dgy) > 0.0001:
+				axis_y_pixel_dir = Vector2(signf((p2.x - p1.x) / dgy), 0.0)
+		else:
+			if absf(dgx) > 0.0001:
+				axis_x_pixel_dir = Vector2(signf((p2.x - p1.x) / dgx), 0.0)
+			if absf(dgy) > 0.0001:
+				axis_y_pixel_dir = Vector2(0.0, signf((p2.y - p1.y) / dgy))
 	queue_redraw()
 
 
 func _draw() -> void:
 	if not enabled or bg_size == Vector2.ZERO:
 		return
-	# 网格参考线（show_grid 默认关闭，地图上不蒙半透明层）
-	if show_grid:
-		var x := origin.x - ceilf(origin.x / step.x) * step.x
-		while x <= bg_size.x:
-			if x >= 0.0:
-				draw_line(Vector2(x, 0.0), Vector2(x, bg_size.y), GRID_COLOR, GRID_WIDTH, true)
-			x += step.x
-		var y := origin.y - ceilf(origin.y / step.y) * step.y
-		while y <= bg_size.y:
-			if y >= 0.0:
-				draw_line(Vector2(0.0, y), Vector2(bg_size.x, y), GRID_COLOR, GRID_WIDTH, true)
-			y += step.y
-	# 原点十字
+	# 原点十字（纯视觉锚点，可拖拽；不参与映射计算）
 	if Rect2(Vector2.ZERO, bg_size).has_point(origin):
 		draw_line(origin + Vector2(-14, 0), origin + Vector2(14, 0), ORIGIN_COLOR, 2.0, true)
 		draw_line(origin + Vector2(0, -14), origin + Vector2(0, 14), ORIGIN_COLOR, 2.0, true)
 		draw_arc(origin, 6.0, 0.0, TAU, 24, ORIGIN_COLOR, 1.5, true)
-	# 轴方向箭头（+X / +Y 指向；XY 互换时 +X 沿屏幕纵向、+Y 沿屏幕横向）
-	if swapped:
-		_draw_axis_arrow(origin, Vector2(0.0, dir_y), AXIS_X_COLOR, "+X")
-		_draw_axis_arrow(origin, Vector2(dir_x, 0.0), AXIS_Y_COLOR, "+Y")
-	else:
-		_draw_axis_arrow(origin, Vector2(dir_x, 0.0), AXIS_X_COLOR, "+X")
-		_draw_axis_arrow(origin, Vector2(0.0, dir_y), AXIS_Y_COLOR, "+Y")
+	# 轴方向箭头（+X / +Y 指向，由两点标定自动推导）
+	_draw_axis_arrow(origin, axis_x_pixel_dir, AXIS_X_COLOR, "+X")
+	_draw_axis_arrow(origin, axis_y_pixel_dir, AXIS_Y_COLOR, "+Y")
 	# 标定点：圆圈 + 游戏坐标文字
 	for i in calib_points.size():
 		var p: Dictionary = calib_points[i]

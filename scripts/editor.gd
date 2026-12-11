@@ -101,9 +101,7 @@ var _calib_gy: SpinBox
 var _calib_px: SpinBox
 var _calib_py: SpinBox
 var _calib_pending_pixel := Vector2.ZERO
-var _coord_spins := {}  # "origin_0"/"step_1"/... → SpinBox
-var _axis_x_check: CheckBox
-var _axis_y_check: CheckBox
+var _coord_spins := {}  # "origin_0"/"origin_1"/... → SpinBox（原点像素，视觉锚点）
 var _axis_swap_check: CheckBox
 var _file_dialog: FileDialog
 
@@ -645,26 +643,15 @@ func _build_left_panel() -> void:
 	left_box.add_child(coord_check)
 
 	_add_coord_row(left_box, "原点", cs.get("origin", [0.0, 0.0]), "origin")
-	_add_coord_row(left_box, "步长", cs.get("step", [100.0, 100.0]), "step")
 
-	# 轴方向
+	# 轴配对
 	var axis_row := HBoxContainer.new()
 	axis_row.add_theme_constant_override("separation", 8)
 	_axis_swap_check = CheckBox.new()
 	_axis_swap_check.text = "XY 互换"
-	_axis_swap_check.tooltip_text = "互换后：游戏 X 沿屏幕纵向、游戏 Y 沿屏幕横向"
+	_axis_swap_check.tooltip_text = "互换后：游戏 X 沿屏幕纵向、游戏 Y 沿屏幕横向（映射方向由两个标定点自动确定）"
 	_axis_swap_check.toggled.connect(_on_axis_swap_toggled)
 	axis_row.add_child(_axis_swap_check)
-	_axis_x_check = CheckBox.new()
-	_axis_x_check.text = "X 反向(左)"
-	_axis_x_check.tooltip_text = "勾选后 X 轴正方向朝左（默认朝右）"
-	_axis_x_check.toggled.connect(_on_axis_toggled.bind("x"))
-	axis_row.add_child(_axis_x_check)
-	_axis_y_check = CheckBox.new()
-	_axis_y_check.text = "Y 反向(上)"
-	_axis_y_check.tooltip_text = "勾选后 Y 轴正方向朝上（默认朝下），适配 Y 轴向上的游戏世界"
-	_axis_y_check.toggled.connect(_on_axis_toggled.bind("y"))
-	axis_row.add_child(_axis_y_check)
 	left_box.add_child(axis_row)
 	_sync_axis_checks(cs)
 
@@ -672,12 +659,12 @@ func _build_left_panel() -> void:
 	var calib_btn := Button.new()
 	calib_btn.text = "添加标定点（点击地图）"
 	calib_btn.toggle_mode = true
-	calib_btn.tooltip_text = "点击地图上一处已知游戏坐标的位置，输入坐标后与原点两点计算步长"
+	calib_btn.tooltip_text = "点击地图上一处已知游戏坐标的位置；两个标定点确定 地图↔游戏 坐标映射"
 	calib_btn.toggled.connect(_on_calib_btn_toggled)
 	left_box.add_child(calib_btn)
 	_calib_btn = calib_btn
 	var calib_hint := Label.new()
-	calib_hint.text = "标定点（与原点两点定步长；可拖拽移动、修改）"
+	calib_hint.text = "标定点（两点确定 地图↔游戏 映射；可拖拽移动、修改）"
 	calib_hint.modulate = Color(1, 1, 1, 0.7)
 	left_box.add_child(calib_hint)
 	_calib_box = VBoxContainer.new()
@@ -1195,7 +1182,7 @@ func _on_coord_enabled(on: bool) -> void:
 	cs["enabled"] = on
 	map_node.coord_overlay.configure(cs, map_node.bg_size)
 	if on:
-		_set_status("坐标系统已启用：白色网格 = 步长，黄十字 = 原点(0,0)，底部实时显示鼠标坐标")
+		_set_status("坐标系统已启用：黄十字 = 原点（轴方向锚点），两个标定点确定坐标映射，底部实时显示鼠标坐标")
 	else:
 		_set_status("坐标系统已关闭")
 
@@ -1231,7 +1218,7 @@ func _on_coord_value_changed(value: float, key: String) -> void:
 
 # ---------- 坐标标定 ----------
 
-## 轴方向：返回 (dir_x, dir_y)，1=右/下，-1=左/上
+## 轴方向（旧模型回退用）：返回 (dir_x, dir_y)，1=右/下，-1=左/上
 func _axis_dirs(cs: Dictionary) -> Vector2i:
 	var ax: Dictionary = cs.get("axis", {"x": 1, "y": 1})
 	return Vector2i(int(ax.get("x", 1)), int(ax.get("y", 1)))
@@ -1243,11 +1230,8 @@ func _axis_swapped(cs: Dictionary) -> bool:
 
 
 func _sync_axis_checks(cs: Dictionary) -> void:
-	if _axis_x_check == null or _axis_y_check == null:
+	if _axis_swap_check == null:
 		return
-	var dirs := _axis_dirs(cs)
-	_axis_x_check.set_pressed_no_signal(dirs.x < 0)
-	_axis_y_check.set_pressed_no_signal(dirs.y < 0)
 	_axis_swap_check.set_pressed_no_signal(_axis_swapped(cs))
 
 
@@ -1261,30 +1245,42 @@ func _on_axis_swap_toggled(swapped: bool) -> void:
 	cs["axis"]["swapped"] = swapped
 	map_node.coord_overlay.configure(cs, map_node.bg_size)
 	if swapped:
-		_set_status("XY 已互换：游戏 X 沿屏幕纵向、游戏 Y 沿屏幕横向（建议重新标定一次）")
+		_set_status("XY 已互换：游戏 X 沿屏幕纵向、游戏 Y 沿屏幕横向（映射方向由两个标定点自动确定）")
 	else:
 		_set_status("XY 已恢复：游戏 X 沿屏幕横向、游戏 Y 沿屏幕纵向")
 
 
-func _on_axis_toggled(inverted: bool, axis: String) -> void:
-	var map_node := _current_map_node()
-	if map_node == null:
-		return
-	var cs: Dictionary = map_node.map_data["coordinate_system"]
-	if not cs.has("axis"):
-		cs["axis"] = {"x": 1, "y": 1}
-	cs["axis"][axis] = -1 if inverted else 1
-	map_node.coord_overlay.configure(cs, map_node.bg_size)
-	var dirs := _axis_dirs(cs)
-	_set_status("轴方向：+X 朝%s，+Y 朝%s（原点旁有方向箭头）" %
-		["右" if dirs.x > 0 else "左", "下" if dirs.y > 0 else "上"])
+## 两点标定映射：标定点不足两个时退回 origin/step/axis 旧模型
+## 返回 {ok, p1, g1, sx, sy, swapped}；sx/sy = 每游戏单位对应的像素长度，NaN 表示该轴不可换算
+func _calib_mapping(cs: Dictionary) -> Dictionary:
+	var pts: Array = cs.get("calibration_points", [])
+	var swapped := _axis_swapped(cs)
+	var legacy_step: Array = cs.get("step", [100.0, 100.0])
+	var legacy_sx: float = float(legacy_step[0]) if float(legacy_step[0]) > 0.0 else NAN
+	var legacy_sy: float = float(legacy_step[1]) if float(legacy_step[1]) > 0.0 else NAN
+	var legacy_origin: Array = cs.get("origin", [0.0, 0.0])
+	var legacy := {
+		"ok": true,
+		"p1": Vector2(float(legacy_origin[0]), float(legacy_origin[1])),
+		"g1": Vector2.ZERO, "swapped": swapped,
+		"sx": legacy_sx, "sy": legacy_sy,
+	}
+	if pts.size() < 2:
+		return legacy
+	var p1 := Geo.vec2(pts[0]["pixel"])
+	var p2 := Geo.vec2(pts[1]["pixel"])
+	var g1 := Geo.vec2(pts[0]["game"])
+	var g2 := Geo.vec2(pts[1]["game"])
+	var sx := (p2.x - p1.x) / (g2.x - g1.x) if absf(g2.x - g1.x) > 0.0001 else NAN
+	var sy := (p2.y - p1.y) / (g2.y - g1.y) if absf(g2.y - g1.y) > 0.0001 else NAN
+	return {"ok": true, "p1": p1, "g1": g1, "sx": sx, "sy": sy, "swapped": swapped}
 
 
 func _on_calib_confirmed() -> void:
 	var game := Vector2(_calib_gx.value, _calib_gy.value)
 	var pixel := Vector2(_calib_px.value, _calib_py.value)
 	if _calib_edit_index >= 0:
-		# 编辑模式：地图像素与游戏坐标都可改，改完重算步长
+		# 编辑模式：地图像素与游戏坐标都可改，映射自动随之更新
 		var pts: Array = _current_map_data()["coordinate_system"].get("calibration_points", [])
 		if _calib_edit_index < pts.size():
 			_begin_mutation("修改标定点")
@@ -1292,7 +1288,6 @@ func _on_calib_confirmed() -> void:
 			p["pixel"] = [pixel.x, pixel.y]
 			p["game"] = [game.x, game.y]
 			_commit_mutation()
-			_recalculate_step()
 			_refresh_calib_list()
 		_calib_edit_index = -1
 	else:
@@ -1316,7 +1311,7 @@ func _on_calib_edit(index: int) -> void:
 	_calib_dialog.popup_centered()
 
 
-## 新增标定点：与原点（游戏坐标 0,0）两点计算步长；某轴游戏坐标为 0 时该轴保持原值
+## 新增标定点：两个标定点确定 地图↔游戏 坐标映射
 func _add_calibration_point(pixel: Vector2, game: Vector2) -> void:
 	var map_node := _current_map_node()
 	if map_node == null:
@@ -1327,8 +1322,9 @@ func _add_calibration_point(pixel: Vector2, game: Vector2) -> void:
 	_begin_mutation("添加标定点")
 	cs["calibration_points"].append(Store.new_calibration_point(pixel, game))
 	_commit_mutation()
-	_recalculate_step()
 	_refresh_calib_list()
+	if cs["calibration_points"].size() >= 2:
+		_set_status("两点标定完成：地图↔游戏坐标映射已生效")
 
 
 func _on_del_calibration_point(index: int) -> void:
@@ -1342,40 +1338,9 @@ func _on_del_calibration_point(index: int) -> void:
 	_begin_mutation("删除标定点")
 	pts.remove_at(index)
 	_commit_mutation()
-	if not pts.is_empty():
-		_recalculate_step()  # 回退用剩余的最新标定点
-	else:
-		_refresh_coord_ui(map_node, cs)  # 清空后步长保持最后一次标定值
 	_refresh_calib_list()
-
-
-func _recalculate_step() -> void:
-	var map_node := _current_map_node()
-	if map_node == null:
-		return
-	var cs: Dictionary = map_node.map_data["coordinate_system"]
-	var pts: Array = cs.get("calibration_points", [])
-	if pts.is_empty():
-		return
-	# 两点定步长：原点像素(游戏坐标 0,0) 与最新标定点；含轴方向与 XY 互换
-	var p: Dictionary = pts[pts.size() - 1]
-	var o: Array = cs.get("origin", [0.0, 0.0])
-	var s: Array = cs.get("step", [100.0, 100.0])
-	var dirs := _axis_dirs(cs)
-	var g := Geo.vec2(p.get("game", [0.0, 0.0]))
-	var px := Geo.vec2(p.get("pixel", [0.0, 0.0]))
-	var new_step := Vector2(float(s[0]), float(s[1]))
-	var swapped := _axis_swapped(cs)
-	# XY 互换时：步长 X 由像素纵向差计算，步长 Y 由像素横向差计算
-	var dx := px.y - float(o[1]) if swapped else px.x - float(o[0])
-	var dy := px.x - float(o[0]) if swapped else px.y - float(o[1])
-	if absf(g.x) > 0.0001:
-		new_step.x = dirs.x * dx / g.x
-	if absf(g.y) > 0.0001:
-		new_step.y = dirs.y * dy / g.y
-	cs["step"] = [new_step.x, new_step.y]
-	_refresh_coord_ui(map_node, cs)
-	_set_status("标定完成：步长 = (%0.1f, %0.1f) px/单位" % [new_step.x, new_step.y])
+	if pts.size() < 2:
+		_set_status("标定点不足两个：坐标换算退回 原点/步长 模型")
 
 
 func _refresh_coord_ui(map_node: MapNode, cs: Dictionary) -> void:
@@ -1589,18 +1554,54 @@ func _update_coord_readout(world_pos: Vector2) -> void:
 	if not bool(cs.get("enabled", false)):
 		return
 	var local := map_node.to_local(world_pos)
-	var o: Array = cs.get("origin", [0.0, 0.0])
-	var s: Array = cs.get("step", [100.0, 100.0])
-	if float(s[0]) <= 0.0 or float(s[1]) <= 0.0:
-		return
-	var dirs := _axis_dirs(cs)
-	var d := local - Vector2(float(o[0]), float(o[1]))
-	# XY 互换时：游戏 X 取屏幕纵向分量，游戏 Y 取屏幕横向分量
-	var dx := d.y if _axis_swapped(cs) else d.x
-	var dy := d.x if _axis_swapped(cs) else d.y
-	var lx := dirs.x * dx / float(s[0])
-	var ly := dirs.y * dy / float(s[1])
-	_set_status("坐标：(%0.1f, %0.1f)" % [lx, ly])
+	var game := _pixel_to_game(map_node, local)
+	_set_status("坐标：(%0.1f, %0.1f)" % [game.x, game.y])
+
+
+## 像素 → 游戏坐标：优先两点标定仿射映射，不足两个标定点退回 origin/step/axis 旧模型
+func _pixel_to_game(map_node: MapNode, local: Vector2) -> Vector2:
+	var cs: Dictionary = map_node.map_data.get("coordinate_system", {})
+	var m := _calib_mapping(cs)
+	var d := local - (m["p1"] as Vector2)
+	var g1 := m["g1"] as Vector2
+	var sx: float = m["sx"]
+	var sy: float = m["sy"]
+	var swapped: bool = m["swapped"]
+	var game := Vector2.ZERO
+	if swapped:
+		# 互换：游戏 X 取屏幕纵向分量，游戏 Y 取屏幕横向分量
+		game.x = g1.x + d.y / sx if not is_nan(sx) else g1.x
+		game.y = g1.y + d.x / sy if not is_nan(sy) else g1.y
+	else:
+		game.x = g1.x + d.x / sx if not is_nan(sx) else g1.x
+		game.y = g1.y + d.y / sy if not is_nan(sy) else g1.y
+	return game
+
+
+## 游戏坐标 → 像素（跳转目标定位用）：与 _pixel_to_game 互逆
+func _game_to_pixel(map_node: MapNode, game: Vector2) -> Vector2:
+	var cs: Dictionary = map_node.map_data.get("coordinate_system", {})
+	var m := _calib_mapping(cs)
+	var p1 := m["p1"] as Vector2
+	var g1 := m["g1"] as Vector2
+	var sx: float = m["sx"]
+	var sy: float = m["sy"]
+	var swapped: bool = m["swapped"]
+	var d := game - g1
+	if swapped:
+		var dpy := d.x * sx if not is_nan(sx) else 0.0
+		var dpx := d.y * sy if not is_nan(sy) else 0.0
+		return p1 + Vector2(dpx, dpy)
+	var dpx := d.x * sx if not is_nan(sx) else 0.0
+	var dpy := d.y * sy if not is_nan(sy) else 0.0
+	return p1 + Vector2(dpx, dpy)
+
+
+func _game_to_local(map_node: MapNode, game_pos: Vector2) -> Vector2:
+	var cs: Dictionary = map_node.map_data.get("coordinate_system", {})
+	if not bool(cs.get("enabled", false)):
+		return game_pos  # 无坐标系统时按原始像素处理
+	return _game_to_pixel(map_node, game_pos)
 
 
 # ---------- 各工具动作 ----------
@@ -1811,7 +1812,7 @@ func _coord_drag_to(world_pos: Vector2) -> void:
 		if _drag_calib_index < 0 or _drag_calib_index >= pts.size():
 			return
 		(pts[_drag_calib_index] as Dictionary)["pixel"] = [local.x, local.y]
-		_recalculate_step()  # 标定点像素变了，步长实时重算
+		_refresh_coord_ui(map_node, cs)  # 映射由两点自动更新
 	_refresh_coord_ui(map_node, cs)
 
 
@@ -2002,22 +2003,6 @@ func _goto_jump_target(jump: Dictionary) -> void:
 	var local := _game_to_local(map_node, Geo.vec2(jump.get("position", [0.0, 0.0])))
 	_fly_camera_to(map_node.to_global(local))
 	_set_status("跳转至「%s」" % String(map_data.get("name", "")))
-
-
-## 游戏坐标 → 地图本地像素（含轴方向与 XY 互换）
-func _game_to_local(map_node: MapNode, game_pos: Vector2) -> Vector2:
-	var cs: Dictionary = map_node.map_data.get("coordinate_system", {})
-	var o: Array = cs.get("origin", [0.0, 0.0])
-	var s: Array = cs.get("step", [100.0, 100.0])
-	if not bool(cs.get("enabled", false)):
-		return game_pos  # 无坐标系统时按原始像素处理
-	var dirs := _axis_dirs(cs)
-	var d := Vector2(
-		dirs.x * game_pos.x * float(s[0]),
-		dirs.y * game_pos.y * float(s[1]))
-	if _axis_swapped(cs):
-		return Vector2(float(o[0]) + d.y, float(o[1]) + d.x)
-	return Vector2(float(o[0]) + d.x, float(o[1]) + d.y)
 
 
 func _fly_camera_to(world_pos: Vector2) -> void:

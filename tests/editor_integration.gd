@@ -117,72 +117,57 @@ func _run() -> void:
 	_check((editor._current_map_data()["components"][1] as Dictionary)["texts"].size() == 1,
 		"模板实例保留了文本内容")
 
-	# 6. 坐标标定：原点(0,0) + 标定点 → 两点计算步长
+	# 6. 坐标标定：两个标定点确定 地图↔游戏 映射
 	editor._set_tool(editor.Tool.CALIBRATE)
 	_check(editor.active_tool == editor.Tool.CALIBRATE, "标定工具已激活")
 	editor._add_calibration_point(Vector2(200.0, 100.0), Vector2(2.0, 1.0))
 	var cs2: Dictionary = editor._current_map_data()["coordinate_system"]
-	_check(absf(float(cs2["step"][0]) - 100.0) < 0.001 and absf(float(cs2["step"][1]) - 100.0) < 0.001,
-		"标定(2,1)@像素(200,100) → 步长(100,100)，实际 %s" % str(cs2["step"]))
-	_check(float(editor._coord_spins["step_0"].value) == 100.0, "步长 SpinBox 同步更新")
-	_check(editor._current_map_node().coord_overlay.calib_points.size() == 1, "标定点进入 overlay 绘制")
-	# 轴分量游戏坐标为 0：该轴步长不变
-	editor._add_calibration_point(Vector2(300.0, 100.0), Vector2(3.0, 0.0))
-	var cs3: Dictionary = editor._current_map_data()["coordinate_system"]
-	_check(absf(float(cs3["step"][0]) - 100.0) < 0.001 and absf(float(cs3["step"][1]) - 100.0) < 0.001,
-		"Y 轴游戏坐标为 0 时 Y 步长保持不变")
-	# 新标定点覆盖
+	_check((cs2["calibration_points"] as Array).size() == 1, "第一个标定点就位")
 	editor._add_calibration_point(Vector2(400.0, 300.0), Vector2(4.0, 3.0))
-	var cs4: Dictionary = editor._current_map_data()["coordinate_system"]
-	_check(absf(float(cs4["step"][0]) - 100.0) < 0.001 and absf(float(cs4["step"][1]) - 100.0) < 0.001,
-		"标定(4,3)@像素(400,300) → 步长仍(100,100)")
-	# 删除最新点 → 回退上一标定；清空 → 步长保持
-	editor._on_del_calibration_point(2)
-	var cs5: Dictionary = editor._current_map_data()["coordinate_system"]
-	_check(absf(float(cs5["step"][0]) - 100.0) < 0.001, "删除最新标定点后回退到上一标定")
-	_check(editor._current_map_node().coord_overlay.calib_points.size() == 2, "overlay 标定点同步删除")
-	editor._on_del_calibration_point(0)
-	editor._on_del_calibration_point(0)
-	var cs6: Dictionary = editor._current_map_data()["coordinate_system"]
-	_check((cs6.get("calibration_points", []) as Array).is_empty(), "标定点已清空")
-	_check(absf(float(cs6["step"][0]) - 100.0) < 0.001, "清空后步长保持最后一次标定值")
+	var cs3: Dictionary = editor._current_map_data()["coordinate_system"]
+	_check((cs3["calibration_points"] as Array).size() == 2, "两个标定点就位")
+	# 两点映射读数：像素(150,250) → game.x = 2+(150-200)/100 = 1.5, game.y = 1+(250-100)/100 = 2.5
+	editor._update_coord_readout(editor._current_map_node().to_global(Vector2(150.0, 250.0)))
+	var st6: Label = editor._status_label
+	_check(st6.text.contains("1.5") and st6.text.contains("2.5"),
+		"两点映射读数(1.5, 2.5)，实际: %s" % st6.text)
+	# 删除一个点 → 退回旧模型（仍可换算）
+	editor._on_del_calibration_point(1)
+	_check((cs3["calibration_points"] as Array).size() == 1, "删除后剩一个标定点")
 
-	# 7. 轴方向：Y 反向（Y 轴向上，适配游戏世界坐标）
-	editor._on_axis_toggled(true, "y")
-	var cs7: Dictionary = editor._current_map_data()["coordinate_system"]
-	_check(int(cs7["axis"]["y"]) == -1 and int(cs7["axis"]["x"]) == 1, "Y 轴已反向，X 轴不变")
-	editor._update_coord_readout(editor._current_map_node().to_global(Vector2(150.0, 50.0)))
+	# 7. Y 轴向上：由两点的游戏坐标隐含（game y 随像素 y 增大而减小）
+	editor._add_calibration_point(Vector2(400.0, 300.0), Vector2(4.0, 3.0))
+	var pts7: Array = editor._current_map_data()["coordinate_system"]["calibration_points"]
+	editor._begin_mutation("修改标定")
+	(pts7[0] as Dictionary)["game"] = [2.0, -1.0]
+	(pts7[1] as Dictionary)["game"] = [4.0, -3.0]
+	editor._commit_mutation()
+	editor._current_map_node().coord_overlay.configure(
+		editor._current_map_data()["coordinate_system"], editor._current_map_node().bg_size)
+	editor._update_coord_readout(editor._current_map_node().to_global(Vector2(150.0, 250.0)))
 	var st7: Label = editor._status_label
-	_check(st7.text.contains("1.5") and st7.text.contains("-0.5"),
-		"Y 反向后读数(1.5, -0.5)（像素 y=50 在原点下方 → 游戏坐标为负），实际: %s" % st7.text)
-	# Y 反向下标定：原点下方的点（像素 y+）游戏 y 为负 → 步长仍应为正
-	editor._add_calibration_point(Vector2(200.0, 200.0), Vector2(2.0, -2.0))
-	var cs8: Dictionary = editor._current_map_data()["coordinate_system"]
-	_check(absf(float(cs8["step"][0]) - 100.0) < 0.001 and absf(float(cs8["step"][1]) - 100.0) < 0.001,
-		"Y 反向下标定(2,-2)@像素(200,200) → 步长(100,100)")
-	# 恢复默认方向
-	editor._on_axis_toggled(false, "y")
-	_check(int(editor._current_map_data()["coordinate_system"]["axis"]["y"]) == 1, "Y 轴恢复默认向下")
+	_check(st7.text.contains("1.5") and st7.text.contains("-2.5"),
+		"Y 向上映射读数(1.5, -2.5)，实际: %s" % st7.text)
+	_check(editor._current_map_node().coord_overlay.axis_y_pixel_dir == Vector2(0.0, -1.0),
+		"+Y 箭头自动朝上")
+	_check(editor._current_map_node().coord_overlay.axis_x_pixel_dir == Vector2(1.0, 0.0),
+		"+X 箭头仍朝右")
+	# 恢复正向 game 坐标
+	editor._begin_mutation("修改标定")
+	(pts7[0] as Dictionary)["game"] = [2.0, 1.0]
+	(pts7[1] as Dictionary)["game"] = [4.0, 3.0]
+	editor._commit_mutation()
 
-	# 8. XY 互换：游戏 X 沿屏幕纵向、游戏 Y 沿屏幕横向
+	# 8. XY 互换：游戏 X 取屏幕纵向分量、游戏 Y 取屏幕横向分量
 	editor._on_axis_swap_toggled(true)
 	var cs9: Dictionary = editor._current_map_data()["coordinate_system"]
 	_check(editor._axis_swapped(cs9), "XY 互换已开启")
-	editor._update_coord_readout(editor._current_map_node().to_global(Vector2(150.0, 50.0)))
+	editor._update_coord_readout(editor._current_map_node().to_global(Vector2(150.0, 250.0)))
 	var st9: Label = editor._status_label
-	_check(st9.text.contains("0.5") and st9.text.contains("1.5"),
-		"互换后读数(0.5, 1.5)（X 取纵向分量 50/100，Y 取横向分量 150/100），实际: %s" % st9.text)
-	# 互换下标定：步长 X 由纵向像素差算，步长 Y 由横向像素差算
-	editor._add_calibration_point(Vector2(200.0, 300.0), Vector2(2.0, 3.0))
-	var cs10: Dictionary = editor._current_map_data()["coordinate_system"]
-	_check(absf(float(cs10["step"][0]) - 150.0) < 0.001,
-		"互换标定(2,3)@像素(200,300) → 步长X=300/2=150")
-	_check(absf(float(cs10["step"][1]) - 200.0 / 3.0) < 0.001,
-		"互换标定 → 步长Y=200/3≈66.7")
-	# 关闭互换
+	_check(st9.text.contains("3.5") and st9.text.contains("0.5"),
+		"互换读数(3.5, 0.5)（X=2+(250-100)/100 沿纵向，Y=1+(150-200)/100 沿横向），实际: %s" % st9.text)
 	editor._on_axis_swap_toggled(false)
 	_check(not editor._axis_swapped(editor._current_map_data()["coordinate_system"]), "XY 互换已关闭")
-	editor._on_del_calibration_point(0)
 
 	# 9. M3：多地图 —— 新建/聚焦/重命名/变换
 	var map1_id: String = editor.current_map_id
@@ -387,7 +372,8 @@ func _run() -> void:
 	_check(editor.tool_buttons.size() == 6, "标定按钮已移出工具组（6 个工具按钮）")
 	_check(editor._calib_btn != null and editor._calib_btn.is_inside_tree(), "添加标定点按钮在坐标系统区")
 	editor._on_coord_enabled(true)
-	_check(editor._current_map_node().coord_overlay.show_grid == false, "网格默认不绘制（地图无半透明蒙层）")
+	_check(not (editor._current_map_node().coord_overlay as Node2D).has_meta("show_grid"),
+		"网格绘制已从 overlay 移除（地图无半透明蒙层）")
 	# 原点拖拽（走真实事件路径 _on_canvas_motion，回归防护：曾漏接运动分支导致拖不动）
 	editor._set_tool(editor.Tool.SELECT)
 	editor._coord_drag_start(0)
@@ -397,31 +383,49 @@ func _run() -> void:
 	_check(absf(float(cs_o["origin"][0]) - 123.0) < 0.001 and absf(float(cs_o["origin"][1]) - 45.0) < 0.001,
 		"原点拖拽写入数据")
 	_check(absf(float(editor._coord_spins["origin_0"].value) - 123.0) < 0.001, "原点 SpinBox 同步更新")
-	# 标定点拖拽 → 步长实时重算（同样走真实事件路径）
+	# 标定点拖拽（走真实事件路径）：两点确定映射，原点位置不影响读数
 	editor._add_calibration_point(Vector2(200.0, 100.0), Vector2(2.0, 1.0))
+	editor._add_calibration_point(Vector2(400.0, 300.0), Vector2(4.0, 3.0))
+	editor._update_coord_readout(editor._current_map_node().to_global(Vector2(150.0, 250.0)))
+	var st17a: Label = editor._status_label
+	_check(st17a.text.contains("1.5") and st17a.text.contains("2.5"),
+		"两点映射读数(1.5, 2.5)，实际: %s" % st17a.text)
+	# 拖动原点 → 读数不变（原点纯视觉锚点，不参与映射）
+	editor._coord_drag_start(0)
+	editor._on_canvas_motion(editor._current_map_node().to_global(Vector2(300.0, 300.0)))
+	editor._coord_drag_end()
+	editor._update_coord_readout(editor._current_map_node().to_global(Vector2(150.0, 250.0)))
+	var st17b: Label = editor._status_label
+	_check(st17b.text.contains("1.5") and st17b.text.contains("2.5"),
+		"拖动原点后读数不变（原点只作轴方向锚点），实际: %s" % st17b.text)
+	# 拖标定点 P1 → 映射随两点更新
 	editor._coord_drag_start(1)
-	editor._on_canvas_motion(editor._current_map_node().to_global(Vector2(400.0, 100.0)))
+	editor._on_canvas_motion(editor._current_map_node().to_global(Vector2(300.0, 100.0)))
 	editor._coord_drag_end()
 	var cs_c: Dictionary = editor._current_map_data()["coordinate_system"]
 	var cpix: Array = (cs_c["calibration_points"][0] as Dictionary)["pixel"]
-	_check(absf(float(cpix[0]) - 400.0) < 0.001, "标定点拖拽更新像素位置")
-	_check(absf(float(cs_c["step"][0]) - 138.5) < 0.001 and absf(float(cs_c["step"][1]) - 55.0) < 0.001,
-		"拖拽后步长按新原点重算 (400-123)/2=138.5, (100-45)/1=55")
-	# 标定点修改：地图像素 + 游戏坐标双改，改完重算步长
+	_check(absf(float(cpix[0]) - 300.0) < 0.001, "标定点拖拽更新像素位置")
+	editor._update_coord_readout(editor._current_map_node().to_global(Vector2(150.0, 250.0)))
+	var st17c: Label = editor._status_label
+	_check(st17c.text.contains("1.0") and st17c.text.contains("2.5"),
+		"拖标定点后映射更新：读数(1.0, 2.5)，实际: %s" % st17c.text)
+	# 标定点修改：地图像素 + 游戏坐标双改（对话框），映射随之更新
 	editor._on_calib_edit(0)
 	_check(editor._calib_edit_index == 0, "进入标定编辑模式")
-	editor._calib_px.set_value_no_signal(300.0)
+	editor._calib_px.set_value_no_signal(350.0)
 	editor._calib_py.set_value_no_signal(100.0)
 	editor._calib_gx.set_value_no_signal(4.0)
 	editor._calib_gy.set_value_no_signal(1.0)
 	editor._on_calib_confirmed()
 	var cpix2: Array = (cs_c["calibration_points"][0] as Dictionary)["pixel"]
 	var cgame: Array = (cs_c["calibration_points"][0] as Dictionary)["game"]
-	_check(absf(float(cpix2[0]) - 300.0) < 0.001 and absf(float(cpix2[1]) - 100.0) < 0.001,
+	_check(absf(float(cpix2[0]) - 350.0) < 0.001 and absf(float(cpix2[1]) - 100.0) < 0.001,
 		"标定点地图像素已修改")
 	_check(absf(float(cgame[0]) - 4.0) < 0.001 and absf(float(cgame[1]) - 1.0) < 0.001, "标定点游戏坐标已修改")
-	_check(absf(float(cs_c["step"][0]) - 44.25) < 0.001 and absf(float(cs_c["step"][1]) - 55.0) < 0.001,
-		"改坐标后步长重算 (300-123)/4=44.25, (100-45)/1=55")
+	editor._update_coord_readout(editor._current_map_node().to_global(Vector2(150.0, 250.0)))
+	var st17d: Label = editor._status_label
+	_check(st17d.text.contains("4.0") and st17d.text.contains("2.5"),
+		"改坐标后映射更新（P1/P2 游戏 X 相同 → X 恒为 4.0，Y=2.5），实际: %s" % st17d.text)
 
 	# 清理
 	store.delete_project(pid)
