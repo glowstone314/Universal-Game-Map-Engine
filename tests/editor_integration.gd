@@ -388,34 +388,40 @@ func _run() -> void:
 	_check(editor._calib_btn != null and editor._calib_btn.is_inside_tree(), "添加标定点按钮在坐标系统区")
 	editor._on_coord_enabled(true)
 	_check(editor._current_map_node().coord_overlay.show_grid == false, "网格默认不绘制（地图无半透明蒙层）")
-	# 原点拖拽
+	# 原点拖拽（走真实事件路径 _on_canvas_motion，回归防护：曾漏接运动分支导致拖不动）
+	editor._set_tool(editor.Tool.SELECT)
 	editor._coord_drag_start(0)
-	editor._coord_drag_to(editor._current_map_node().to_global(Vector2(123.0, 45.0)))
+	editor._on_canvas_motion(editor._current_map_node().to_global(Vector2(123.0, 45.0)))
 	editor._coord_drag_end()
 	var cs_o: Dictionary = editor._current_map_data()["coordinate_system"]
 	_check(absf(float(cs_o["origin"][0]) - 123.0) < 0.001 and absf(float(cs_o["origin"][1]) - 45.0) < 0.001,
 		"原点拖拽写入数据")
 	_check(absf(float(editor._coord_spins["origin_0"].value) - 123.0) < 0.001, "原点 SpinBox 同步更新")
-	# 标定点拖拽 → 步长实时重算
+	# 标定点拖拽 → 步长实时重算（同样走真实事件路径）
 	editor._add_calibration_point(Vector2(200.0, 100.0), Vector2(2.0, 1.0))
 	editor._coord_drag_start(1)
-	editor._coord_drag_to(editor._current_map_node().to_global(Vector2(400.0, 100.0)))
+	editor._on_canvas_motion(editor._current_map_node().to_global(Vector2(400.0, 100.0)))
 	editor._coord_drag_end()
 	var cs_c: Dictionary = editor._current_map_data()["coordinate_system"]
 	var cpix: Array = (cs_c["calibration_points"][0] as Dictionary)["pixel"]
 	_check(absf(float(cpix[0]) - 400.0) < 0.001, "标定点拖拽更新像素位置")
 	_check(absf(float(cs_c["step"][0]) - 138.5) < 0.001 and absf(float(cs_c["step"][1]) - 55.0) < 0.001,
 		"拖拽后步长按新原点重算 (400-123)/2=138.5, (100-45)/1=55")
-	# 标定点改坐标（保留像素位置）
+	# 标定点修改：地图像素 + 游戏坐标双改，改完重算步长
 	editor._on_calib_edit(0)
 	_check(editor._calib_edit_index == 0, "进入标定编辑模式")
+	editor._calib_px.set_value_no_signal(300.0)
+	editor._calib_py.set_value_no_signal(100.0)
 	editor._calib_gx.set_value_no_signal(4.0)
 	editor._calib_gy.set_value_no_signal(1.0)
 	editor._on_calib_confirmed()
+	var cpix2: Array = (cs_c["calibration_points"][0] as Dictionary)["pixel"]
 	var cgame: Array = (cs_c["calibration_points"][0] as Dictionary)["game"]
+	_check(absf(float(cpix2[0]) - 300.0) < 0.001 and absf(float(cpix2[1]) - 100.0) < 0.001,
+		"标定点地图像素已修改")
 	_check(absf(float(cgame[0]) - 4.0) < 0.001 and absf(float(cgame[1]) - 1.0) < 0.001, "标定点游戏坐标已修改")
-	_check(absf(float(cs_c["step"][0]) - 69.25) < 0.001 and absf(float(cs_c["step"][1]) - 55.0) < 0.001,
-		"改坐标后步长重算 (400-123)/4=69.25, 55")
+	_check(absf(float(cs_c["step"][0]) - 44.25) < 0.001 and absf(float(cs_c["step"][1]) - 55.0) < 0.001,
+		"改坐标后步长重算 (300-123)/4=44.25, (100-45)/1=55")
 
 	# 清理
 	store.delete_project(pid)

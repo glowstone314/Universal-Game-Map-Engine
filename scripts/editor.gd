@@ -98,6 +98,8 @@ var _calib_box: VBoxContainer
 var _calib_dialog: AcceptDialog
 var _calib_gx: SpinBox
 var _calib_gy: SpinBox
+var _calib_px: SpinBox
+var _calib_py: SpinBox
 var _calib_pending_pixel := Vector2.ZERO
 var _coord_spins := {}  # "origin_0"/"step_1"/... → SpinBox
 var _axis_x_check: CheckBox
@@ -715,12 +717,28 @@ func _build_other_dialogs() -> void:
 	var calib_dialog_box := VBoxContainer.new()
 	calib_dialog_box.theme = _ui_theme
 	var calib_dialog_label := Label.new()
-	calib_dialog_label.text = "该点在游戏中的坐标："
+	calib_dialog_label.text = "该点的地图像素位置与游戏坐标："
 	calib_dialog_box.add_child(calib_dialog_label)
+	var px_row := HBoxContainer.new()
+	px_row.add_theme_constant_override("separation", 8)
+	var px_label := Label.new()
+	px_label.text = "地图像素"
+	px_row.add_child(px_label)
+	_calib_px = SpinBox.new()
+	_calib_px.min_value = 0.0
+	_calib_px.max_value = 100000.0
+	_calib_px.custom_minimum_size = Vector2(110, 0)
+	px_row.add_child(_calib_px)
+	_calib_py = SpinBox.new()
+	_calib_py.min_value = 0.0
+	_calib_py.max_value = 100000.0
+	_calib_py.custom_minimum_size = Vector2(110, 0)
+	px_row.add_child(_calib_py)
+	calib_dialog_box.add_child(px_row)
 	var calib_dialog_row := HBoxContainer.new()
 	calib_dialog_row.add_theme_constant_override("separation", 8)
 	var gx_label := Label.new()
-	gx_label.text = "X"
+	gx_label.text = "游戏坐标"
 	calib_dialog_row.add_child(gx_label)
 	_calib_gx = SpinBox.new()
 	_calib_gx.min_value = -1000000.0
@@ -728,7 +746,7 @@ func _build_other_dialogs() -> void:
 	_calib_gx.custom_minimum_size = Vector2(110, 0)
 	calib_dialog_row.add_child(_calib_gx)
 	var gy_label := Label.new()
-	gy_label.text = "Y"
+	gy_label.text = ""
 	calib_dialog_row.add_child(gy_label)
 	_calib_gy = SpinBox.new()
 	_calib_gy.min_value = -1000000.0
@@ -1264,21 +1282,24 @@ func _on_axis_toggled(inverted: bool, axis: String) -> void:
 
 func _on_calib_confirmed() -> void:
 	var game := Vector2(_calib_gx.value, _calib_gy.value)
+	var pixel := Vector2(_calib_px.value, _calib_py.value)
 	if _calib_edit_index >= 0:
-		# 编辑模式：改游戏坐标，保留像素位置并重算步长
+		# 编辑模式：地图像素与游戏坐标都可改，改完重算步长
 		var pts: Array = _current_map_data()["coordinate_system"].get("calibration_points", [])
 		if _calib_edit_index < pts.size():
 			_begin_mutation("修改标定点")
-			(pts[_calib_edit_index] as Dictionary)["game"] = [game.x, game.y]
+			var p: Dictionary = pts[_calib_edit_index]
+			p["pixel"] = [pixel.x, pixel.y]
+			p["game"] = [game.x, game.y]
 			_commit_mutation()
 			_recalculate_step()
 			_refresh_calib_list()
 		_calib_edit_index = -1
 	else:
-		_add_calibration_point(_calib_pending_pixel, game)
+		_add_calibration_point(pixel, game)
 
 
-## 标定点列表「改坐标」：打开对话框并带入现有游戏坐标（像素位置保留）
+## 标定点列表「改坐标」：打开对话框并带入现有像素位置与游戏坐标
 func _on_calib_edit(index: int) -> void:
 	var pts: Array = _current_map_data()["coordinate_system"].get("calibration_points", [])
 	if index < 0 or index >= pts.size():
@@ -1286,10 +1307,12 @@ func _on_calib_edit(index: int) -> void:
 	_calib_edit_index = index
 	var p: Dictionary = pts[index]
 	var g := Geo.vec2(p.get("game", [0.0, 0.0]))
+	var px := Geo.vec2(p.get("pixel", [0.0, 0.0]))
+	_calib_px.set_value_no_signal(px.x)
+	_calib_py.set_value_no_signal(px.y)
 	_calib_gx.set_value_no_signal(g.x)
 	_calib_gy.set_value_no_signal(g.y)
-	_calib_pending_pixel = Geo.vec2(p.get("pixel", [0.0, 0.0]))
-	_calib_dialog.title = "修改标定点游戏坐标"
+	_calib_dialog.title = "修改标定点"
 	_calib_dialog.popup_centered()
 
 
@@ -1518,6 +1541,8 @@ func _on_canvas_click(world_pos: Vector2, mb: InputEventMouseButton) -> void:
 			_calib_edit_index = -1
 			_calib_dialog.title = "标定坐标点"
 			_calib_pending_pixel = local
+			_calib_px.set_value_no_signal(local.x)
+			_calib_py.set_value_no_signal(local.y)
 			_calib_gx.set_value_no_signal(0.0)
 			_calib_gy.set_value_no_signal(0.0)
 			_calib_dialog.popup_centered()
@@ -1537,6 +1562,8 @@ func _on_canvas_motion(world_pos: Vector2) -> void:
 				_comp_drag_to(world_pos)
 			elif _drag_region:
 				_region_drag_to(world_pos)
+			elif _drag_origin or _drag_calib:
+				_coord_drag_to(world_pos)
 		Tool.FILL_RECT:
 			if _rect_has_corner:
 				layer.preview = {
