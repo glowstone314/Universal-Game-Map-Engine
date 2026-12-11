@@ -117,22 +117,24 @@ func _run() -> void:
 	_check((editor._current_map_data()["components"][1] as Dictionary)["texts"].size() == 1,
 		"模板实例保留了文本内容")
 
-	# 6. 坐标标定：两个标定点确定 地图↔游戏 映射
+	# 6. 坐标标定：两个标定点确定 地图↔游戏 映射（非对称数据：dx=200, dy=400）
 	editor._set_tool(editor.Tool.CALIBRATE)
 	_check(editor.active_tool == editor.Tool.CALIBRATE, "标定工具已激活")
 	editor._add_calibration_point(Vector2(200.0, 100.0), Vector2(2.0, 1.0))
 	var cs2: Dictionary = editor._current_map_data()["coordinate_system"]
 	_check((cs2["calibration_points"] as Array).size() == 1, "第一个标定点就位")
-	editor._add_calibration_point(Vector2(400.0, 300.0), Vector2(4.0, 3.0))
+	editor._add_calibration_point(Vector2(400.0, 500.0), Vector2(4.0, 3.0))
 	_check(editor._current_map_node().coord_overlay.calib_points.size() == 2,
 		"添加标定点后 overlay 数据即时同步")
 	var cs3: Dictionary = editor._current_map_data()["coordinate_system"]
 	_check((cs3["calibration_points"] as Array).size() == 2, "两个标定点就位")
-	# 两点映射读数：像素(150,250) → game.x = 2+(150-200)/100 = 1.5, game.y = 1+(250-100)/100 = 2.5
+	# 两点映射读数：sx=200/2=100, sy=400/2=200 → 像素(150,250) → game=(2-0.5, 1+150/200)=(1.5, 1.75)
 	editor._update_coord_readout(editor._current_map_node().to_global(Vector2(150.0, 250.0)))
+	var precise6: Vector2 = editor._pixel_to_game(editor._current_map_node(), Vector2(150.0, 250.0))
+	_check(precise6.distance_to(Vector2(1.5, 1.75)) < 0.001, "两点映射像素→游戏精确换算(1.5, 1.75)")
 	var st6: Label = editor._status_label
-	_check(st6.text.contains("1.5") and st6.text.contains("2.5"),
-		"两点映射读数(1.5, 2.5)，实际: %s" % st6.text)
+	_check(st6.text.contains("1.5") and st6.text.contains("1.8"),
+		"两点映射读数(1.5, 1.75)一位小数显示，实际: %s" % st6.text)
 	# 删除一个点 → 退回旧模型（仍可换算）
 	editor._on_del_calibration_point(1)
 	_check((cs3["calibration_points"] as Array).size() == 1, "删除后剩一个标定点")
@@ -140,7 +142,7 @@ func _run() -> void:
 		"删除标定点后 overlay 数据即时同步")
 
 	# 7. Y 轴向上：由两点的游戏坐标隐含（game y 随像素 y 增大而减小）
-	editor._add_calibration_point(Vector2(400.0, 300.0), Vector2(4.0, 3.0))
+	editor._add_calibration_point(Vector2(400.0, 500.0), Vector2(4.0, 3.0))
 	var pts7: Array = editor._current_map_data()["coordinate_system"]["calibration_points"]
 	editor._begin_mutation("修改标定")
 	(pts7[0] as Dictionary)["game"] = [2.0, -1.0]
@@ -149,9 +151,11 @@ func _run() -> void:
 	editor._current_map_node().coord_overlay.configure(
 		editor._current_map_data()["coordinate_system"], editor._current_map_node().bg_size)
 	editor._update_coord_readout(editor._current_map_node().to_global(Vector2(150.0, 250.0)))
+	var precise7: Vector2 = editor._pixel_to_game(editor._current_map_node(), Vector2(150.0, 250.0))
+	_check(precise7.distance_to(Vector2(1.5, -1.75)) < 0.001, "Y 向上像素→游戏精确换算(1.5, -1.75)")
 	var st7: Label = editor._status_label
-	_check(st7.text.contains("1.5") and st7.text.contains("-2.5"),
-		"Y 向上映射读数(1.5, -2.5)，实际: %s" % st7.text)
+	_check(st7.text.contains("1.5") and st7.text.contains("-1.8"),
+		"Y 向上映射读数(1.5, -1.75)一位小数显示，实际: %s" % st7.text)
 	_check(editor._current_map_node().coord_overlay.axis_y_pixel_dir == Vector2(0.0, -1.0),
 		"+Y 箭头自动朝上")
 	_check(editor._current_map_node().coord_overlay.axis_x_pixel_dir == Vector2(1.0, 0.0),
@@ -169,13 +173,15 @@ func _run() -> void:
 	_check(editor._current_map_node().coord_overlay.axis_x_pixel_dir == Vector2(0.0, 1.0),
 		"XY 互换后 overlay 箭头即时换向（+X 沿屏幕纵向）")
 	# 无帧等待：映射即时按互换配对换算
+	# 互换：游戏 X 配像素 Y（400/2=200 px/单位），游戏 Y 配像素 X（200/2=100 px/单位）
+	# 像素(150,250) → game.x = 2+(250-100)/200 = 2.75, game.y = 1+(150-200)/100 = 0.5
 	var swapped_game: Vector2 = editor._pixel_to_game(editor._current_map_node(), Vector2(150.0, 250.0))
-	_check(swapped_game.distance_to(Vector2(3.5, 0.5)) < 0.001,
+	_check(swapped_game.distance_to(Vector2(2.75, 0.5)) < 0.001,
 		"互换后像素→游戏换算即时生效（%s）" % swapped_game)
 	editor._update_coord_readout(editor._current_map_node().to_global(Vector2(150.0, 250.0)))
 	var st9: Label = editor._status_label
-	_check(st9.text.contains("3.5") and st9.text.contains("0.5"),
-		"互换读数(3.5, 0.5)（X=2+(250-100)/100 沿纵向，Y=1+(150-200)/100 沿横向），实际: %s" % st9.text)
+	_check(st9.text.contains("2.8") and st9.text.contains("0.5"),
+		"互换读数(2.75, 0.5)一位小数显示，实际: %s" % st9.text)
 	editor._on_axis_swap_toggled(false)
 	_check(not editor._axis_swapped(editor._current_map_data()["coordinate_system"]), "XY 互换已关闭")
 

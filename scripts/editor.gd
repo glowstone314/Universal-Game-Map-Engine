@@ -1271,8 +1271,15 @@ func _calib_mapping(cs: Dictionary) -> Dictionary:
 	var p2 := Geo.vec2(pts[1]["pixel"])
 	var g1 := Geo.vec2(pts[0]["game"])
 	var g2 := Geo.vec2(pts[1]["game"])
-	var sx := (p2.x - p1.x) / (g2.x - g1.x) if absf(g2.x - g1.x) > 0.0001 else NAN
-	var sy := (p2.y - p1.y) / (g2.y - g1.y) if absf(g2.y - g1.y) > 0.0001 else NAN
+	var sx: float
+	var sy: float
+	if swapped:
+		# 互换：游戏 X 与像素 Y 配对，游戏 Y 与像素 X 配对
+		sx = (p2.y - p1.y) / (g2.x - g1.x) if absf(g2.x - g1.x) > 0.0001 else NAN
+		sy = (p2.x - p1.x) / (g2.y - g1.y) if absf(g2.y - g1.y) > 0.0001 else NAN
+	else:
+		sx = (p2.x - p1.x) / (g2.x - g1.x) if absf(g2.x - g1.x) > 0.0001 else NAN
+		sy = (p2.y - p1.y) / (g2.y - g1.y) if absf(g2.y - g1.y) > 0.0001 else NAN
 	return {"ok": true, "p1": p1, "g1": g1, "sx": sx, "sy": sy, "swapped": swapped}
 
 
