@@ -261,8 +261,22 @@ func new_map_data(map_name: String, pos: Vector2) -> Dictionary:
 			"step": [100.0, 100.0],
 			"axis": {"x": 1, "y": 1, "swapped": false},  # 1=右/下，-1=左/上；swapped=X/Y 互换
 		},
+		"reference_images": [],  # 参考图 [{id, path, opacity, position, rotation, scale, visible}]
 		"regions": [],
 		"components": [],
+	}
+
+
+## 参考图：叠在地图上的辅助图（如游戏截图），可调透明度/位置/缩放/旋转
+func new_reference_image(path: String) -> Dictionary:
+	return {
+		"id": gen_id("ref"),
+		"path": path,
+		"opacity": 0.5,
+		"position": [0.0, 0.0],
+		"rotation": 0.0,
+		"scale": 1.0,
+		"visible": true,
 	}
 
 

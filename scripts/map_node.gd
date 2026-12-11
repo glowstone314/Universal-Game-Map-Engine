@@ -14,6 +14,7 @@ var bg_image: Image = null  # 保留原始像素，供吸管取色
 
 var _background: Sprite2D
 var _placeholder: Polygon2D
+var ref_layer: Node2D  # 参考图层：背景之上、组件/区域之下
 var _component_layer: Node2D
 var region_layer: RegionLayer
 var coord_overlay: CoordOverlay
@@ -42,6 +43,11 @@ func setup(data: Dictionary, owner_project_id: String) -> void:
 	_background = Sprite2D.new()
 	_background.centered = false  # 背景图左上角对齐地图原点，坐标系统按像素定位
 	add_child(_background)
+
+	ref_layer = Node2D.new()
+	ref_layer.name = "RefLayer"
+	add_child(ref_layer)
+	rebuild_reference_images()
 
 	_component_layer = Node2D.new()
 	_component_layer.name = "ComponentLayer"
@@ -106,6 +112,35 @@ func rebuild_components() -> void:
 		_component_layer.add_child(node)
 		node.setup(comp_data, project_id)
 		component_nodes.append(node)
+
+
+## 参考图层重建：每张参考图一个 Sprite2D，属性来自数据
+func rebuild_reference_images() -> void:
+	for child in ref_layer.get_children():
+		child.queue_free()
+	var refs: Array = map_data.get("reference_images", [])
+	for ref: Dictionary in refs:
+		var tex := Store.load_texture_from_project(project_id, String(ref.get("path", "")))
+		if tex == null:
+			continue
+		var spr := Sprite2D.new()
+		spr.centered = false
+		spr.texture = tex
+		spr.position = Geo.vec2(ref.get("position", [0.0, 0.0]))
+		spr.rotation = float(ref.get("rotation", 0.0))
+		spr.scale = Vector2.ONE * float(ref.get("scale", 1.0))
+		spr.modulate = Color(1.0, 1.0, 1.0, float(ref.get("opacity", 0.5)))
+		spr.visible = bool(ref.get("visible", true))
+		spr.set_meta("ref_id", String(ref.get("id", "")))
+		ref_layer.add_child(spr)
+
+
+## 按 id 取参考图节点
+func ref_sprite_by_id(id: String) -> Sprite2D:
+	for child in ref_layer.get_children():
+		if child is Sprite2D and String((child as Sprite2D).get_meta("ref_id", "")) == id:
+			return child
+	return null
 
 
 ## 地图中心的世界坐标（用于打开时把视图对准地图）

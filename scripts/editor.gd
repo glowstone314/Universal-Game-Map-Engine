@@ -32,6 +32,7 @@ var map_nodes: Array[MapNode] = []  # 当前维度的全部地图
 var selected_node: ComponentNode = null
 var selected_region: Dictionary = {}  # 指向 regions 数组元素的引用
 var _selected_region_map: MapNode = null  # 选中区域所属地图（区域可能在非当前地图上）
+var _selected_ref_id := ""  # 选中的参考图 id（参考图在当前地图上）
 
 # 悬停反馈：放大 1.25 倍 + 注释卡片
 const HOVER_SCALE := 1.25
@@ -59,6 +60,7 @@ var _drag_calib := false
 var _drag_calib_index := -1
 var _calib_edit_index := -1  # >=0 表示标定对话框处于编辑模式
 var _calib_btn: Button
+var _ref_box: VBoxContainer  # 参考图列表容器
 
 # 工具状态
 var active_tool: Tool = Tool.SELECT
@@ -238,6 +240,7 @@ func _refresh_all() -> void:
 		dimension_root.add_child(node)
 		node.setup(map_data, project_id)
 		node.rebuild_components()
+		node.rebuild_reference_images()
 		for cn: ComponentNode in node.component_nodes:
 			cn.view_camera = camera  # 视图旋转补偿：组件保持屏幕竖直
 		map_nodes.append(node)
@@ -252,6 +255,7 @@ func _refresh_all() -> void:
 		if _coord_spins.size() > 0:
 			_refresh_coord_ui(map_node, cs)
 		_refresh_calib_list()
+	_refresh_ref_list()
 	_sync_map_ui()
 	_rebuild_inspector()
 	_refresh_templates()
@@ -401,6 +405,7 @@ func _rebuild_ui() -> void:
 	if map_node != null:
 		_refresh_coord_ui(map_node, map_node.map_data.get("coordinate_system", {}))
 	_refresh_calib_list()
+	_refresh_ref_list()
 	_refresh_templates()
 	_rebuild_inspector()
 	_left_panel.visible = not preview_mode
@@ -595,6 +600,17 @@ func _build_left_panel() -> void:
 	map_img_btn.tooltip_text = "导入当前地图的图片作为其背景"
 	map_img_btn.pressed.connect(_open_file_dialog.bind("background"))
 	left_box.add_child(map_img_btn)
+
+	# —— 参考图 ——
+	_section_header_into(left_box, "参考图")
+	var add_ref_btn := Button.new()
+	add_ref_btn.text = "添加参考图（选图片）"
+	add_ref_btn.tooltip_text = "叠加辅助图（如游戏截图），可调透明度/位置/缩放/旋转"
+	add_ref_btn.pressed.connect(_open_file_dialog.bind("ref_add"))
+	left_box.add_child(add_ref_btn)
+	_ref_box = VBoxContainer.new()
+	_ref_box.add_theme_constant_override("separation", 4)
+	left_box.add_child(_ref_box)
 
 	# —— 工具 ——
 	_section_header_into(left_box, "工具")
@@ -1951,6 +1967,204 @@ func _region_insert_vertex() -> void:
 		_selected_region_map.region_layer.queue_redraw()
 
 
+# ---------- 参考图 ----------
+
+func _refresh_ref_list() -> void:
+	if _ref_box == null:
+		return
+	for child in _ref_box.get_children():
+		_ref_box.remove_child(child)
+		child.queue_free()
+	var refs: Array = _current_map_data().get("reference_images", [])
+	if refs.is_empty():
+		var empty := Label.new()
+		empty.text = "（无参考图）"
+		empty.modulate = Color(1, 1, 1, 0.5)
+		_ref_box.add_child(empty)
+		return
+	for i in refs.size():
+		var ref: Dictionary = refs[i]
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 4)
+		var name_btn := Button.new()
+		name_btn.text = String(ref.get("path", "")).get_file()
+		name_btn.tooltip_text = "选中该参考图（在右侧编辑属性）"
+		name_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		name_btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		name_btn.pressed.connect(_on_ref_edit.bind(i))
+		row.add_child(name_btn)
+		var vis_btn := Button.new()
+		vis_btn.text = "隐藏" if bool(ref.get("visible", true)) else "显示"
+		vis_btn.pressed.connect(_on_ref_toggle_visible.bind(i))
+		row.add_child(vis_btn)
+		row.add_child(_del_button(_on_ref_delete.bind(i)))
+		_ref_box.add_child(row)
+
+
+func _on_ref_edit(index: int) -> void:
+	var refs: Array = _current_map_data().get("reference_images", [])
+	if index < 0 or index >= refs.size():
+		return
+	_clear_selection()
+	_selected_ref_id = String(refs[index]["id"])
+	_rebuild_inspector()
+
+
+func _on_ref_toggle_visible(index: int) -> void:
+	var map_node := _current_map_node()
+	if map_node == null:
+		return
+	var refs: Array = _current_map_data().get("reference_images", [])
+	if index < 0 or index >= refs.size():
+		return
+	var ref: Dictionary = refs[index]
+	ref["visible"] = not bool(ref.get("visible", true))
+	var spr := map_node.ref_sprite_by_id(String(ref["id"]))
+	if spr != null:
+		spr.visible = bool(ref["visible"])
+	_refresh_ref_list()
+
+
+func _on_ref_delete(index: int) -> void:
+	var map_node := _current_map_node()
+	if map_node == null:
+		return
+	var refs: Array = _current_map_data().get("reference_images", [])
+	if index < 0 or index >= refs.size():
+		return
+	var ref_id := String(refs[index]["id"])
+	_begin_mutation("删除参考图")
+	refs.remove_at(index)
+	_commit_mutation()
+	map_node.rebuild_reference_images()
+	_refresh_ref_list()
+	if _selected_ref_id == ref_id:
+		_clear_selection()
+		_rebuild_inspector()
+
+
+func _selected_ref_data() -> Dictionary:
+	var refs: Array = _current_map_data().get("reference_images", [])
+	for r: Dictionary in refs:
+		if String(r["id"]) == _selected_ref_id:
+			return r
+	_selected_ref_id = ""
+	return {}
+
+
+func _sync_ref_sprite(ref: Dictionary) -> void:
+	var map_node := _current_map_node()
+	if map_node == null:
+		return
+	var spr := map_node.ref_sprite_by_id(String(ref["id"]))
+	if spr == null:
+		return
+	spr.position = Geo.vec2(ref.get("position", [0.0, 0.0]))
+	spr.rotation = float(ref.get("rotation", 0.0))
+	spr.scale = Vector2.ONE * float(ref.get("scale", 1.0))
+	spr.modulate = Color(1.0, 1.0, 1.0, float(ref.get("opacity", 0.5)))
+	spr.visible = bool(ref.get("visible", true))
+
+
+# ---------- 检查器：参考图 ----------
+
+func _build_ref_inspector() -> void:
+	var ref := _selected_ref_data()
+	if ref.is_empty():
+		_inspector_box.add_child(_hint_label("参考图不存在"))
+		return
+	var title := Label.new()
+	title.text = "参考图（%s）" % String(ref.get("path", "")).get_file()
+	title.add_theme_font_size_override("font_size", _fs(18))
+	_inspector_box.add_child(title)
+
+	_section_header_into(_inspector_box, "透明度")
+	var opacity_slider := HSlider.new()
+	opacity_slider.min_value = 0.0
+	opacity_slider.max_value = 1.0
+	opacity_slider.step = 0.01
+	opacity_slider.value = float(ref.get("opacity", 0.5))
+	opacity_slider.custom_minimum_size = Vector2(0, 24)
+	opacity_slider.value_changed.connect(_on_ref_opacity_changed)
+	_inspector_box.add_child(opacity_slider)
+
+	_section_header_into(_inspector_box, "位置")
+	var pos: Array = ref.get("position", [0.0, 0.0])
+	var pos_row := HBoxContainer.new()
+	for axis in 2:
+		var spin := SpinBox.new()
+		spin.min_value = -100000.0
+		spin.max_value = 100000.0
+		spin.value = float(pos[axis])
+		spin.value_changed.connect(_on_ref_pos_changed.bind(axis))
+		pos_row.add_child(spin)
+	_inspector_box.add_child(pos_row)
+
+	_section_header_into(_inspector_box, "旋转°")
+	var rot_spin := SpinBox.new()
+	rot_spin.min_value = -360.0
+	rot_spin.max_value = 360.0
+	rot_spin.value = rad_to_deg(float(ref.get("rotation", 0.0)))
+	rot_spin.value_changed.connect(_on_ref_rot_changed)
+	_inspector_box.add_child(rot_spin)
+
+	_section_header_into(_inspector_box, "缩放")
+	var scale_spin := SpinBox.new()
+	scale_spin.min_value = 0.05
+	scale_spin.max_value = 8.0
+	scale_spin.step = 0.05
+	scale_spin.value = float(ref.get("scale", 1.0))
+	scale_spin.value_changed.connect(_on_ref_scale_changed)
+	_inspector_box.add_child(scale_spin)
+
+	_inspector_box.add_child(_hint_label("透明度/位置/旋转/缩放实时生效，不进撤销历史"))
+
+
+func _selected_ref_or_null() -> Variant:
+	var ref := _selected_ref_data()
+	return null if ref.is_empty() else ref
+
+
+func _on_ref_opacity_changed(value: float) -> void:
+	var ref: Variant = _selected_ref_or_null()
+	if ref == null:
+		return
+	(ref as Dictionary)["opacity"] = value
+	_sync_ref_sprite(ref as Dictionary)
+
+
+func _on_ref_pos_changed(value: float, axis: int) -> void:
+	var ref: Variant = _selected_ref_or_null()
+	if ref == null:
+		return
+	(ref as Dictionary)["position"][axis] = value
+	_sync_ref_sprite(ref as Dictionary)
+
+
+func _on_ref_rot_changed(value_deg: float) -> void:
+	var ref: Variant = _selected_ref_or_null()
+	if ref == null:
+		return
+	(ref as Dictionary)["rotation"] = deg_to_rad(value_deg)
+	_sync_ref_sprite(ref as Dictionary)
+
+
+func _on_ref_scale_changed(value: float) -> void:
+	var ref: Variant = _selected_ref_or_null()
+	if ref == null:
+		return
+	(ref as Dictionary)["scale"] = value
+	_sync_ref_sprite(ref as Dictionary)
+
+
+func _on_ref_delete_selected() -> void:
+	var refs: Array = _current_map_data().get("reference_images", [])
+	for i in refs.size():
+		if String((refs[i] as Dictionary)["id"]) == _selected_ref_id:
+			_on_ref_delete(i)
+			return
+
+
 ## 点在哪张地图的背景范围内（从后往前，后建的在上）
 func _pick_map_at(world_pos: Vector2) -> MapNode:
 	for i in range(map_nodes.size() - 1, -1, -1):
@@ -2079,6 +2293,7 @@ func _clear_selection() -> void:
 		_selected_region_map.region_layer.queue_redraw()
 	selected_region = {}
 	_selected_region_map = null
+	_selected_ref_id = ""
 
 
 func _select_by_id(comp_id: String) -> void:
@@ -2117,6 +2332,8 @@ func _rebuild_inspector() -> void:
 		_build_component_inspector()
 	elif not selected_region.is_empty():
 		_build_region_inspector()
+	elif not _selected_ref_id.is_empty():
+		_build_ref_inspector()
 	else:
 		_inspector_box.add_child(_hint_label(
 			"未选中对象\n\n选择工具下左键点击组件或区域进行编辑；\n点击地图背景可聚焦该地图（重叠时置顶）。"))
@@ -2478,7 +2695,7 @@ func _copy_selected() -> void:
 
 
 func _delete_selected() -> void:
-	# Delete 键：优先删组件，其次删区域
+	# Delete 键：优先删组件，其次删区域，最后删参考图
 	if selected_node != null:
 		var target_id := String(selected_node.comp_data["id"])
 		_begin_mutation("删除组件")
@@ -2491,6 +2708,8 @@ func _delete_selected() -> void:
 		_refresh_all()
 	elif not selected_region.is_empty():
 		_delete_selected_region()
+	elif not _selected_ref_id.is_empty():
+		_on_ref_delete_selected()
 
 
 # ---------- 检查器操作：区域 ----------
@@ -2627,6 +2846,26 @@ func _on_file_selected(path: String) -> void:
 				return
 			_current_dim_data()["background"]["image"] = rel2
 			_refresh_all()
+		"ref_add":
+			var rel7 := Store.import_image(project_id, path)
+			if rel7 == "":
+				push_error("参考图导入失败：%s" % path)
+				return
+			var map_node := _current_map_node()
+			if map_node == null:
+				return
+			_begin_mutation("添加参考图")
+			if not map_node.map_data.has("reference_images"):
+				map_node.map_data["reference_images"] = []
+			var ref := Store.new_reference_image(rel7)
+			map_node.map_data["reference_images"].append(ref)
+			_commit_mutation()
+			map_node.rebuild_reference_images()
+			_refresh_ref_list()
+			_clear_selection()
+			_selected_ref_id = String(ref["id"])
+			_rebuild_inspector()
+			_set_status("参考图已添加：右侧可调透明度/位置/缩放/旋转")
 		"icon_add":
 			if selected_node == null:
 				return

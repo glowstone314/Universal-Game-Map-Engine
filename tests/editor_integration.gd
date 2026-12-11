@@ -458,6 +458,40 @@ func _run() -> void:
 	_check(String(editor._current_dim_data()["background"]["image"]) == "", "移除大背景图")
 	_check(editor._dim_bg_node != null and is_instance_valid(editor._dim_bg_node), "移除后底色块仍在")
 
+	# 19. 参考图：添加/属性实时编辑/显隐/删除
+	editor._file_purpose = "ref_add"
+	editor._on_file_selected(tmp_path)
+	var refs19: Array = editor._current_map_data()["reference_images"]
+	_check(refs19.size() == 1, "参考图已添加")
+	var ref19: Dictionary = refs19[0]
+	var ref_id19: String = String(ref19["id"])
+	_check(editor._selected_ref_id == ref_id19, "添加后自动选中进入属性编辑")
+	_check(editor._current_map_node().ref_sprite_by_id(ref_id19) != null, "参考图节点已创建")
+	# 透明度实时生效
+	editor._on_ref_opacity_changed(0.3)
+	_check(absf(float(ref19["opacity"]) - 0.3) < 0.001, "透明度写入数据")
+	var spr19: Sprite2D = editor._current_map_node().ref_sprite_by_id(ref_id19)
+	_check(absf(spr19.modulate.a - 0.3) < 0.001, "透明度应用到节点")
+	# 位置/旋转/缩放实时生效
+	editor._on_ref_pos_changed(120.0, 0)
+	editor._on_ref_pos_changed(60.0, 1)
+	editor._on_ref_rot_changed(45.0)
+	editor._on_ref_scale_changed(1.5)
+	_check(spr19.position == Vector2(120.0, 60.0), "位置实时应用")
+	_check(absf(spr19.rotation - PI / 4.0) < 0.001, "旋转实时应用（45°）")
+	_check(spr19.scale.is_equal_approx(Vector2(1.5, 1.5)), "缩放实时应用")
+	_check(float(ref19["rotation"]) == PI / 4.0, "旋转写入数据（弧度）")
+	# 显隐切换
+	editor._on_ref_toggle_visible(0)
+	_check(not spr19.visible, "隐藏参考图")
+	editor._on_ref_toggle_visible(0)
+	_check(spr19.visible, "显示参考图")
+	# 删除
+	editor._on_ref_delete(0)
+	_check(refs19.size() == 0, "参考图已删除")
+	await get_tree().process_frame  # queue_free 帧末释放
+	_check(editor._current_map_node().ref_sprite_by_id(ref_id19) == null, "参考图节点已移除")
+
 	# 清理
 	store.delete_project(pid)
 	if failures == 0:
