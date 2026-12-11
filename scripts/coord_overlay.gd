@@ -11,6 +11,7 @@ var calib_points: Array = []  # 标定点 [{pixel, game}, ...]
 var dir_x := 1  # 轴方向：1=右  -1=左
 var dir_y := 1  # 轴方向：1=下  -1=上
 var swapped := false  # XY 互换：游戏 X 沿屏幕纵向、游戏 Y 沿屏幕横向
+var show_grid := false  # 网格参考线（默认不画：用户要求地图上无半透明蒙层）
 
 const GRID_COLOR := Color(1.0, 1.0, 1.0, 0.25)
 const GRID_WIDTH := 1.5
@@ -37,17 +38,18 @@ func configure(cs: Dictionary, map_bg_size: Vector2) -> void:
 func _draw() -> void:
 	if not enabled or bg_size == Vector2.ZERO:
 		return
-	# 网格：从 origin 向两侧按 step 铺满背景区域
-	var x := origin.x - ceilf(origin.x / step.x) * step.x
-	while x <= bg_size.x:
-		if x >= 0.0:
-			draw_line(Vector2(x, 0.0), Vector2(x, bg_size.y), GRID_COLOR, GRID_WIDTH, true)
-		x += step.x
-	var y := origin.y - ceilf(origin.y / step.y) * step.y
-	while y <= bg_size.y:
-		if y >= 0.0:
-			draw_line(Vector2(0.0, y), Vector2(bg_size.x, y), GRID_COLOR, GRID_WIDTH, true)
-		y += step.y
+	# 网格参考线（show_grid 默认关闭，地图上不蒙半透明层）
+	if show_grid:
+		var x := origin.x - ceilf(origin.x / step.x) * step.x
+		while x <= bg_size.x:
+			if x >= 0.0:
+				draw_line(Vector2(x, 0.0), Vector2(x, bg_size.y), GRID_COLOR, GRID_WIDTH, true)
+			x += step.x
+		var y := origin.y - ceilf(origin.y / step.y) * step.y
+		while y <= bg_size.y:
+			if y >= 0.0:
+				draw_line(Vector2(0.0, y), Vector2(bg_size.x, y), GRID_COLOR, GRID_WIDTH, true)
+			y += step.y
 	# 原点十字
 	if Rect2(Vector2.ZERO, bg_size).has_point(origin):
 		draw_line(origin + Vector2(-14, 0), origin + Vector2(14, 0), ORIGIN_COLOR, 2.0, true)

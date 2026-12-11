@@ -383,6 +383,40 @@ func _run() -> void:
 	_check(not editor._tip_card.visible, "移开后隐藏注释卡片")
 	editor.hover_pick_enabled = true
 
+	# 17. 坐标手柄拖拽 + 标定点修改 + 按钮迁移 + 网格透明
+	_check(editor.tool_buttons.size() == 6, "标定按钮已移出工具组（6 个工具按钮）")
+	_check(editor._calib_btn != null and editor._calib_btn.is_inside_tree(), "添加标定点按钮在坐标系统区")
+	editor._on_coord_enabled(true)
+	_check(editor._current_map_node().coord_overlay.show_grid == false, "网格默认不绘制（地图无半透明蒙层）")
+	# 原点拖拽
+	editor._coord_drag_start(0)
+	editor._coord_drag_to(editor._current_map_node().to_global(Vector2(123.0, 45.0)))
+	editor._coord_drag_end()
+	var cs_o: Dictionary = editor._current_map_data()["coordinate_system"]
+	_check(absf(float(cs_o["origin"][0]) - 123.0) < 0.001 and absf(float(cs_o["origin"][1]) - 45.0) < 0.001,
+		"原点拖拽写入数据")
+	_check(absf(float(editor._coord_spins["origin_0"].value) - 123.0) < 0.001, "原点 SpinBox 同步更新")
+	# 标定点拖拽 → 步长实时重算
+	editor._add_calibration_point(Vector2(200.0, 100.0), Vector2(2.0, 1.0))
+	editor._coord_drag_start(1)
+	editor._coord_drag_to(editor._current_map_node().to_global(Vector2(400.0, 100.0)))
+	editor._coord_drag_end()
+	var cs_c: Dictionary = editor._current_map_data()["coordinate_system"]
+	var cpix: Array = (cs_c["calibration_points"][0] as Dictionary)["pixel"]
+	_check(absf(float(cpix[0]) - 400.0) < 0.001, "标定点拖拽更新像素位置")
+	_check(absf(float(cs_c["step"][0]) - 138.5) < 0.001 and absf(float(cs_c["step"][1]) - 55.0) < 0.001,
+		"拖拽后步长按新原点重算 (400-123)/2=138.5, (100-45)/1=55")
+	# 标定点改坐标（保留像素位置）
+	editor._on_calib_edit(0)
+	_check(editor._calib_edit_index == 0, "进入标定编辑模式")
+	editor._calib_gx.set_value_no_signal(4.0)
+	editor._calib_gy.set_value_no_signal(1.0)
+	editor._on_calib_confirmed()
+	var cgame: Array = (cs_c["calibration_points"][0] as Dictionary)["game"]
+	_check(absf(float(cgame[0]) - 4.0) < 0.001 and absf(float(cgame[1]) - 1.0) < 0.001, "标定点游戏坐标已修改")
+	_check(absf(float(cs_c["step"][0]) - 69.25) < 0.001 and absf(float(cs_c["step"][1]) - 55.0) < 0.001,
+		"改坐标后步长重算 (400-123)/4=69.25, 55")
+
 	# 清理
 	store.delete_project(pid)
 	if failures == 0:

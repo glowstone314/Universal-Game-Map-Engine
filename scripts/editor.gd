@@ -53,6 +53,13 @@ var _drag_region_index := -1  # rect: 0=a 1=b；polygon: 顶点下标
 var _drag_region_kind := ""
 var _drag_region_moved := false
 
+# 坐标手柄拖拽（原点/标定点，实时调参不进历史）
+var _drag_origin := false
+var _drag_calib := false
+var _drag_calib_index := -1
+var _calib_edit_index := -1  # >=0 表示标定对话框处于编辑模式
+var _calib_btn: Button
+
 # 工具状态
 var active_tool: Tool = Tool.SELECT
 var tool_buttons: Array[Button] = []
@@ -156,6 +163,8 @@ func _process(delta: float) -> void:
 	if ( _dragging_comp or _drag_region ) and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		_comp_drag_end()
 		_region_drag_end()
+	if ( _drag_origin or _drag_calib ) and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		_coord_drag_end()
 	# 悬停反馈：命中最近的组件 → 目标倍率 1.25 + 注释卡片
 	# hover_pick_enabled=false 时不接管悬停状态（测试/外部直接控制 _hovered_comp 与 hover_target）
 	if hover_pick_enabled and not project_data.is_empty() and not _dragging_comp and not _drag_region:
@@ -568,7 +577,7 @@ func _build_left_panel() -> void:
 	# —— 工具 ——
 	_section_header_into(left_box, "工具")
 	var tool_group := ButtonGroup.new()
-	var tool_names := ["选择", "添加组件", "矩形填色", "多边形填色", "画笔填色", "吸管取色", "标定坐标点"]
+	var tool_names := ["选择", "添加组件", "矩形填色", "多边形填色", "画笔填色", "吸管取色"]
 	tool_buttons.clear()
 	for i in tool_names.size():
 		var btn := Button.new()
@@ -657,9 +666,16 @@ func _build_left_panel() -> void:
 	left_box.add_child(axis_row)
 	_sync_axis_checks(cs)
 
-	# 标定点列表
+	# 标定点
+	var calib_btn := Button.new()
+	calib_btn.text = "添加标定点（点击地图）"
+	calib_btn.toggle_mode = true
+	calib_btn.tooltip_text = "点击地图上一处已知游戏坐标的位置，输入坐标后与原点两点计算步长"
+	calib_btn.toggled.connect(_on_calib_btn_toggled)
+	left_box.add_child(calib_btn)
+	_calib_btn = calib_btn
 	var calib_hint := Label.new()
-	calib_hint.text = "标定点（与原点两点定步长）"
+	calib_hint.text = "标定点（与原点两点定步长；可拖拽移动、修改）"
 	calib_hint.modulate = Color(1, 1, 1, 0.7)
 	left_box.add_child(calib_hint)
 	_calib_box = VBoxContainer.new()
@@ -1030,6 +1046,8 @@ func _set_tool(t: Tool) -> void:
 	for i in tool_buttons.size():
 		if i != t and tool_buttons[i].button_pressed:
 			tool_buttons[i].set_pressed_no_signal(false)
+	if _calib_btn != null:
+		_calib_btn.set_pressed_no_signal(t == Tool.CALIBRATE)
 	match t:
 		Tool.SELECT:
 			_set_status("选择工具：点击组件/区域进行编辑；点击地图背景聚焦")
@@ -1045,6 +1063,13 @@ func _set_tool(t: Tool) -> void:
 			_set_status("吸管：点击背景图取色")
 		Tool.CALIBRATE:
 			_set_status("标定：点击地图上一处已知游戏坐标的位置（Esc 退出）")
+
+
+func _on_calib_btn_toggled(on: bool) -> void:
+	if on:
+		_set_tool(Tool.CALIBRATE)
+	elif active_tool == Tool.CALIBRATE:
+		_set_tool(Tool.SELECT)
 
 
 func _cancel_tool_progress() -> void:
@@ -1238,7 +1263,34 @@ func _on_axis_toggled(inverted: bool, axis: String) -> void:
 
 
 func _on_calib_confirmed() -> void:
-	_add_calibration_point(_calib_pending_pixel, Vector2(_calib_gx.value, _calib_gy.value))
+	var game := Vector2(_calib_gx.value, _calib_gy.value)
+	if _calib_edit_index >= 0:
+		# 编辑模式：改游戏坐标，保留像素位置并重算步长
+		var pts: Array = _current_map_data()["coordinate_system"].get("calibration_points", [])
+		if _calib_edit_index < pts.size():
+			_begin_mutation("修改标定点")
+			(pts[_calib_edit_index] as Dictionary)["game"] = [game.x, game.y]
+			_commit_mutation()
+			_recalculate_step()
+			_refresh_calib_list()
+		_calib_edit_index = -1
+	else:
+		_add_calibration_point(_calib_pending_pixel, game)
+
+
+## 标定点列表「改坐标」：打开对话框并带入现有游戏坐标（像素位置保留）
+func _on_calib_edit(index: int) -> void:
+	var pts: Array = _current_map_data()["coordinate_system"].get("calibration_points", [])
+	if index < 0 or index >= pts.size():
+		return
+	_calib_edit_index = index
+	var p: Dictionary = pts[index]
+	var g := Geo.vec2(p.get("game", [0.0, 0.0]))
+	_calib_gx.set_value_no_signal(g.x)
+	_calib_gy.set_value_no_signal(g.y)
+	_calib_pending_pixel = Geo.vec2(p.get("pixel", [0.0, 0.0]))
+	_calib_dialog.title = "修改标定点游戏坐标"
+	_calib_dialog.popup_centered()
 
 
 ## 新增标定点：与原点（游戏坐标 0,0）两点计算步长；某轴游戏坐标为 0 时该轴保持原值
@@ -1335,6 +1387,10 @@ func _refresh_calib_list() -> void:
 		lbl.text = "P%d 游戏(%0.1f, %0.1f)" % [i + 1, g.x, g.y]
 		lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(lbl)
+		var edit_btn := Button.new()
+		edit_btn.text = "改坐标"
+		edit_btn.pressed.connect(_on_calib_edit.bind(i))
+		row.add_child(edit_btn)
 		row.add_child(_del_button(_on_del_calibration_point.bind(i)))
 		_calib_box.add_child(row)
 
@@ -1407,6 +1463,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				_comp_drag_end()
 			elif _drag_region:
 				_region_drag_end()
+			elif _drag_origin or _drag_calib:
+				_coord_drag_end()
 			elif active_tool == Tool.FILL_BRUSH and _brush_drawing:
 				_commit_brush()
 	elif event is InputEventMouseMotion:
@@ -1457,6 +1515,8 @@ func _on_canvas_click(world_pos: Vector2, mb: InputEventMouseButton) -> void:
 		Tool.PICKER:
 			_pick_color(local, map_node)
 		Tool.CALIBRATE:
+			_calib_edit_index = -1
+			_calib_dialog.title = "标定坐标点"
 			_calib_pending_pixel = local
 			_calib_gx.set_value_no_signal(0.0)
 			_calib_gy.set_value_no_signal(0.0)
@@ -1620,6 +1680,11 @@ func _do_select(world_pos: Vector2) -> void:
 	if handle >= 0:
 		_region_drag_start(handle)
 		return
+	# 1. 坐标系统手柄：原点 / 标定点（实时调参不进历史）
+	var coord_handle := _coord_handle_at(world_pos)
+	if coord_handle >= 0:
+		_coord_drag_start(coord_handle)
+		return
 	_clear_selection()
 	# 1. 组件（跨全部地图，优先级最高）→ 选中并进入拖动
 	var comp := _pick_component(world_pos)
@@ -1676,6 +1741,56 @@ func _comp_drag_end() -> void:
 	if _drag_moved:
 		_commit_mutation()
 		_rebuild_inspector()
+
+
+# ---------- 坐标手柄拖拽（原点 / 标定点） ----------
+
+## 世界坐标命中坐标系统手柄：0=原点，>=1 = 标定点下标+1，-1 未命中
+func _coord_handle_at(world_pos: Vector2) -> int:
+	var map_node := _current_map_node()
+	if map_node == null:
+		return -1
+	var cs: Dictionary = map_node.map_data.get("coordinate_system", {})
+	if not bool(cs.get("enabled", false)):
+		return -1
+	var radius := 12.0 / maxf(camera.zoom.x, 0.0001)
+	var local := map_node.to_local(world_pos)
+	if local.distance_to(map_node.coord_overlay.origin) <= radius:
+		return 0
+	var pts: Array = cs.get("calibration_points", [])
+	for i in pts.size():
+		if local.distance_to(Geo.vec2((pts[i] as Dictionary).get("pixel", [0.0, 0.0]))) <= radius:
+			return i + 1
+	return -1
+
+
+func _coord_drag_start(handle: int) -> void:
+	_drag_origin = handle == 0
+	_drag_calib = handle >= 1
+	_drag_calib_index = handle - 1
+	# 原点/步长属于实时调参，与 SpinBox 一致不进撤销历史
+
+
+func _coord_drag_to(world_pos: Vector2) -> void:
+	var map_node := _current_map_node()
+	if map_node == null:
+		return
+	var cs: Dictionary = map_node.map_data["coordinate_system"]
+	var local := map_node.to_local(world_pos)
+	if _drag_origin:
+		cs["origin"] = [local.x, local.y]
+	elif _drag_calib:
+		var pts: Array = cs.get("calibration_points", [])
+		if _drag_calib_index < 0 or _drag_calib_index >= pts.size():
+			return
+		(pts[_drag_calib_index] as Dictionary)["pixel"] = [local.x, local.y]
+		_recalculate_step()  # 标定点像素变了，步长实时重算
+	_refresh_coord_ui(map_node, cs)
+
+
+func _coord_drag_end() -> void:
+	_drag_origin = false
+	_drag_calib = false
 
 
 # ---------- 区域几何编辑 ----------
