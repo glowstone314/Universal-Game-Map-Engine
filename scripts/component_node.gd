@@ -61,8 +61,9 @@ func _make_icon(item: Dictionary) -> Sprite2D:
 	if tex != null:
 		var want := float(item.get("size", 32.0))
 		var longest := maxf(float(tex.get_width()), float(tex.get_height()))
-		if longest > 0.0:
-			sprite.scale = Vector2.ONE * (want / longest)
+		# 基础适配比例（长边压到 size）× 用户缩放
+		var base := want / longest if longest > 0.0 else 1.0
+		sprite.scale = Vector2.ONE * base * float(item.get("scale", 1.0))
 	return sprite
 
 

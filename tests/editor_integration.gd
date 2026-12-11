@@ -492,6 +492,22 @@ func _run() -> void:
 	await get_tree().process_frame  # queue_free 帧末释放
 	_check(editor._current_map_node().ref_sprite_by_id(ref_id19) == null, "参考图节点已移除")
 
+	# 20. 组件图标缩放
+	editor._select_by_id(comp2_id)
+	editor._file_purpose = "icon_add"
+	editor._on_file_selected(tmp_path)
+	var comp_icons: Array = editor.selected_node.comp_data["icons"]
+	_check(comp_icons.size() == 1, "组件图标已添加")
+	editor._on_icon_scale_changed(2.0, comp_icons, 0)
+	_check(absf(float(comp_icons[0]["scale"]) - 2.0) < 0.001, "图标缩放写入数据")
+	# 图标节点缩放 = 基础适配比例（64px 图适配 32 → 0.5）× 缩放 2.0 = 1.0
+	var icon_spr: Sprite2D = null
+	for c: Node in editor.selected_node.get_children():
+		if c is Sprite2D:
+			icon_spr = c
+	_check(icon_spr != null and icon_spr.scale.is_equal_approx(Vector2(1.0, 1.0)),
+		"图标节点缩放 = 适配比例 × 缩放（%s）" % (icon_spr.scale if icon_spr != null else Vector2.ZERO))
+
 	# 清理
 	store.delete_project(pid)
 	if failures == 0:

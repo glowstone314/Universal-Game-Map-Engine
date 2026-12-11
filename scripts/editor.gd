@@ -2593,6 +2593,17 @@ func _icon_row(items: Array, index: int, for_tip := false) -> Control:
 	path_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	path_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	row.add_child(path_label)
+	if not for_tip:
+		# 组件图标可缩放（实时生效）
+		var scale_spin := SpinBox.new()
+		scale_spin.min_value = 0.05
+		scale_spin.max_value = 8.0
+		scale_spin.step = 0.05
+		scale_spin.value = float(item.get("scale", 1.0))
+		scale_spin.custom_minimum_size = Vector2(64, 0)
+		scale_spin.tooltip_text = "图标缩放"
+		scale_spin.value_changed.connect(_on_icon_scale_changed.bind(items, index))
+		row.add_child(scale_spin)
 	var change_btn := Button.new()
 	change_btn.text = "换图"
 	if for_tip:
@@ -2602,6 +2613,12 @@ func _icon_row(items: Array, index: int, for_tip := false) -> Control:
 	row.add_child(change_btn)
 	row.add_child(_del_button(_on_del_icon.bind(items, index)))
 	return row
+
+
+func _on_icon_scale_changed(value: float, items: Array, index: int) -> void:
+	items[index]["scale"] = value
+	if selected_node != null and is_instance_valid(selected_node):
+		selected_node.refresh_visual()
 
 
 func _separator_row(items: Array, index: int) -> Control:

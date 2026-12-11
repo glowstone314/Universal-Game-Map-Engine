@@ -143,7 +143,7 @@ func new_text_item(content: String) -> Dictionary:
 
 
 func new_icon_item(path: String) -> Dictionary:
-	return {"id": gen_id("icon"), "path": path, "offset": [0.0, 0.0], "size": 32.0}
+	return {"id": gen_id("icon"), "path": path, "offset": [0.0, 0.0], "size": 32.0, "scale": 1.0}
 
 
 func new_separator_item() -> Dictionary:
