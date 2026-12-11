@@ -124,6 +124,8 @@ func _run() -> void:
 	var cs2: Dictionary = editor._current_map_data()["coordinate_system"]
 	_check((cs2["calibration_points"] as Array).size() == 1, "第一个标定点就位")
 	editor._add_calibration_point(Vector2(400.0, 300.0), Vector2(4.0, 3.0))
+	_check(editor._current_map_node().coord_overlay.calib_points.size() == 2,
+		"添加标定点后 overlay 数据即时同步")
 	var cs3: Dictionary = editor._current_map_data()["coordinate_system"]
 	_check((cs3["calibration_points"] as Array).size() == 2, "两个标定点就位")
 	# 两点映射读数：像素(150,250) → game.x = 2+(150-200)/100 = 1.5, game.y = 1+(250-100)/100 = 2.5
@@ -134,6 +136,8 @@ func _run() -> void:
 	# 删除一个点 → 退回旧模型（仍可换算）
 	editor._on_del_calibration_point(1)
 	_check((cs3["calibration_points"] as Array).size() == 1, "删除后剩一个标定点")
+	_check(editor._current_map_node().coord_overlay.calib_points.size() == 1,
+		"删除标定点后 overlay 数据即时同步")
 
 	# 7. Y 轴向上：由两点的游戏坐标隐含（game y 随像素 y 增大而减小）
 	editor._add_calibration_point(Vector2(400.0, 300.0), Vector2(4.0, 3.0))
@@ -162,6 +166,12 @@ func _run() -> void:
 	editor._on_axis_swap_toggled(true)
 	var cs9: Dictionary = editor._current_map_data()["coordinate_system"]
 	_check(editor._axis_swapped(cs9), "XY 互换已开启")
+	_check(editor._current_map_node().coord_overlay.axis_x_pixel_dir == Vector2(0.0, 1.0),
+		"XY 互换后 overlay 箭头即时换向（+X 沿屏幕纵向）")
+	# 无帧等待：映射即时按互换配对换算
+	var swapped_game: Vector2 = editor._pixel_to_game(editor._current_map_node(), Vector2(150.0, 250.0))
+	_check(swapped_game.distance_to(Vector2(3.5, 0.5)) < 0.001,
+		"互换后像素→游戏换算即时生效（%s）" % swapped_game)
 	editor._update_coord_readout(editor._current_map_node().to_global(Vector2(150.0, 250.0)))
 	var st9: Label = editor._status_label
 	_check(st9.text.contains("3.5") and st9.text.contains("0.5"),

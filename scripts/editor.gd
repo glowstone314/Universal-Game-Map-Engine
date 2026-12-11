@@ -1281,13 +1281,15 @@ func _on_calib_confirmed() -> void:
 	var pixel := Vector2(_calib_px.value, _calib_py.value)
 	if _calib_edit_index >= 0:
 		# 编辑模式：地图像素与游戏坐标都可改，映射自动随之更新
+		var map_node := _current_map_node()
 		var pts: Array = _current_map_data()["coordinate_system"].get("calibration_points", [])
-		if _calib_edit_index < pts.size():
+		if map_node != null and _calib_edit_index < pts.size():
 			_begin_mutation("修改标定点")
 			var p: Dictionary = pts[_calib_edit_index]
 			p["pixel"] = [pixel.x, pixel.y]
 			p["game"] = [game.x, game.y]
 			_commit_mutation()
+			_refresh_coord_ui(map_node, map_node.map_data["coordinate_system"])  # 标记即时刷新
 			_refresh_calib_list()
 		_calib_edit_index = -1
 	else:
@@ -1322,6 +1324,7 @@ func _add_calibration_point(pixel: Vector2, game: Vector2) -> void:
 	_begin_mutation("添加标定点")
 	cs["calibration_points"].append(Store.new_calibration_point(pixel, game))
 	_commit_mutation()
+	_refresh_coord_ui(map_node, cs)  # 标记/箭头即时刷新
 	_refresh_calib_list()
 	if cs["calibration_points"].size() >= 2:
 		_set_status("两点标定完成：地图↔游戏坐标映射已生效")
@@ -1338,6 +1341,7 @@ func _on_del_calibration_point(index: int) -> void:
 	_begin_mutation("删除标定点")
 	pts.remove_at(index)
 	_commit_mutation()
+	_refresh_coord_ui(map_node, cs)  # 标记/箭头即时刷新；不足两点时箭头回退默认方向
 	_refresh_calib_list()
 	if pts.size() < 2:
 		_set_status("标定点不足两个：坐标换算退回 原点/步长 模型")
