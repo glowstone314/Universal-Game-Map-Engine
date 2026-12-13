@@ -1355,7 +1355,10 @@ func _on_template_sync() -> void:
 				count += 1
 	_commit_mutation()
 	_refresh_all()
-	_set_status("已将模板同步到 %d 个组件" % count)
+	if count == 0:
+		_set_status("同步完成：0 个组件使用了此模板——旧实例请在组件检查器「所属模板」绑定后再同步")
+	else:
+		_set_status("已将模板同步到 %d 个组件" % count)
 
 
 func _on_exit_template_edit() -> void:
@@ -2660,6 +2663,28 @@ func _build_component_inspector() -> void:
 	add_icon_btn.pressed.connect(_open_file_dialog.bind("icon_add"))
 	_inspector_box.add_child(add_icon_btn)
 
+	_section_header_into(_inspector_box, "所属模板")
+	var tpl_ids: Array = []
+	var tpl_opt := OptionButton.new()
+	tpl_opt.add_item("（未绑定）")
+	var cur_idx := 0
+	var tid: Variant = comp.get("template_id")  # 旧实例为 null：修复前放置的组件没有来源记录
+	for i in (project_data.get("templates", []) as Array).size():
+		var t: Dictionary = project_data["templates"][i]
+		tpl_ids.append(String(t["id"]))
+		tpl_opt.add_item(String(t.get("name", "模板")))
+		if tid != null and String(tid) == String(t["id"]):
+			cur_idx = i + 1
+	tpl_opt.select(cur_idx)
+	tpl_opt.tooltip_text = "绑定后，模板编辑里的「同步」会更新此组件"
+	tpl_opt.item_selected.connect(_on_comp_tpl_selected.bind(comp, tpl_ids))
+	_inspector_box.add_child(tpl_opt)
+	var sync_one_btn := Button.new()
+	sync_one_btn.text = "从此模板同步内容"
+	sync_one_btn.tooltip_text = "立即把绑定模板的内容应用到该组件（保留位置/缩放/跳转/注释）"
+	sync_one_btn.pressed.connect(_on_sync_from_template.bind(comp))
+	_inspector_box.add_child(sync_one_btn)
+
 	_build_jump_editor(comp)
 	_build_tooltip_editor(comp)
 
@@ -2907,6 +2932,57 @@ func _on_tip_icon_replace(items: Array, index: int) -> void:
 	_tip_icon_items = items
 	_tip_icon_index = index
 	_open_file_dialog("tip_icon_replace")
+
+
+func _on_comp_tpl_selected(idx: int, comp: Dictionary, tpl_ids: Array) -> void:
+	_begin_mutation("绑定模板")
+	comp["template_id"] = null if idx == 0 else tpl_ids[idx - 1]
+	_commit_mutation()
+	_after_mutation()
+	if idx == 0:
+		_set_status("已解除模板绑定")
+	else:
+		_set_status("已绑定模板（模板编辑里点「同步」可更新此组件）")
+
+
+## 把绑定模板的内容应用到单个组件（就地替换数组元素）
+func _on_sync_from_template(comp: Dictionary) -> void:
+	var tid: Variant = comp.get("template_id")
+	if tid == null or String(tid) == "":
+		_set_status("该组件未绑定模板：先在上方下拉选择模板")
+		return
+	var tpl := _template_by_id(String(tid))
+	if tpl.is_empty():
+		_set_status("绑定的模板已不存在")
+		return
+	_begin_mutation("从模板同步")
+	var new_c: Dictionary = tpl.duplicate(true)
+	new_c["id"] = String(comp["id"])
+	new_c["template_id"] = String(tid)
+	new_c["position"] = comp.get("position", [0.0, 0.0])
+	new_c["scale"] = comp.get("scale", 1.0)
+	new_c["jump"] = comp.get("jump")
+	new_c["tooltip"] = comp.get("tooltip")
+	if not _replace_comp_dict(comp, new_c):
+		_commit_mutation()
+		_set_status("同步失败：组件数据引用失效")
+		return
+	_commit_mutation()
+	_refresh_all()
+	_select_by_id(String(new_c["id"]))  # 数据字典已替换，重新选中以回绑检查器
+	_set_status("已从模板同步内容")
+
+
+## 按引用在项目数据中替换组件字典（同引用才算命中）
+func _replace_comp_dict(old_comp: Dictionary, new_comp: Dictionary) -> bool:
+	for dim: Dictionary in project_data.get("dimensions", []):
+		for m: Dictionary in dim.get("maps", []):
+			var comps: Array = m.get("components", [])
+			for i in comps.size():
+				if is_same(comps[i], old_comp):
+					comps[i] = new_comp
+					return true
+	return false
 
 
 func _build_jump_editor(comp: Dictionary) -> void:

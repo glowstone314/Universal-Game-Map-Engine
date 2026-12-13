@@ -765,6 +765,40 @@ func _run() -> void:
 	editor._select_by_id(comp2_id)
 	_check(editor._editing_template_id == "", "选择组件退出模板编辑模式")
 
+	# 28. 旧实例绑定模板 + 单实例同步（修复前放置的组件没有 template_id 记录）
+	var unbound_id := ""
+	for d: Dictionary in editor.project_data["dimensions"]:
+		for m: Dictionary in d["maps"]:
+			for c: Dictionary in m["components"]:
+				if c.get("template_id") == null and (c["texts"] as Array).size() > 0 and unbound_id == "":
+					unbound_id = String(c["id"])
+	_check(unbound_id != "", "存在未绑定模板的旧组件")
+	editor._select_by_id(unbound_id)
+	var old_comp: Dictionary = editor.selected_node.comp_data
+	var tpl_ids28: Array = []
+	var bind_idx := 0
+	for i in (editor.project_data["templates"] as Array).size():
+		var t28: Dictionary = editor.project_data["templates"][i]
+		tpl_ids28.append(String(t28["id"]))
+		if String(t28["id"]) == tpl_id:
+			bind_idx = i + 1
+	editor._on_comp_tpl_selected(bind_idx, old_comp, tpl_ids28)
+	_check(String(old_comp["template_id"]) == tpl_id, "旧组件绑定模板生效")
+	var pos28: Array = (old_comp["position"] as Array).duplicate()
+	editor._on_sync_from_template(old_comp)
+	editor._select_by_id(unbound_id)
+	var synced28: Dictionary = editor.selected_node.comp_data
+	_check(String(((synced28["texts"] as Array)[0] as Dictionary)["content"]) == "同步后的文本",
+		"旧组件已从模板同步内容")
+	_check(absf(float((synced28["position"] as Array)[0]) - float(pos28[0])) < 0.001, "单实例同步保留位置")
+	_check(String(synced28["template_id"]) == tpl_id, "单实例同步保留绑定")
+	# 未绑定时同步给出提示不生效
+	var tid28: Variant = synced28.get("template_id")
+	synced28["template_id"] = null
+	editor._on_sync_from_template(synced28)
+	_check(editor._status_label.text.contains("未绑定模板"), "未绑定模板时提示而非报错")
+	synced28["template_id"] = tid28
+
 	# 清理
 	store.delete_project(pid)
 	if failures == 0:
