@@ -43,6 +43,18 @@ var _tip_box: VBoxContainer
 var _tip_icon_items: Array = []
 var _tip_icon_index := -1
 
+# 面板宽度拖拽
+const PANEL_LEFT_MIN := 170.0
+const PANEL_LEFT_MAX := 500.0
+const PANEL_RIGHT_MIN := 200.0
+const PANEL_RIGHT_MAX := 560.0
+var _panel_left_width := 230.0
+var _panel_right_width := 300.0
+var _panel_drag_side := ""  # "left" / "right" / ""
+var _panel_drag_offset := 0.0  # 按下时鼠标与面板内缘的水平距离
+var _left_handle: Control
+var _right_handle: Control
+
 # 组件拖动状态
 var _dragging_comp := false
 var _drag_moved := false
@@ -149,6 +161,8 @@ func _ready() -> void:
 	_history = [project_data.duplicate(true)]
 	_history_index = 0
 	ui_font_scale = Store.get_ui_font_scale()
+	_panel_left_width = clampf(float(Store.get_editor_setting("ui_left_width", 230.0)), PANEL_LEFT_MIN, PANEL_LEFT_MAX)
+	_panel_right_width = clampf(float(Store.get_editor_setting("ui_right_width", 300.0)), PANEL_RIGHT_MIN, PANEL_RIGHT_MAX)
 	_build_world()
 	_build_ui()
 	_refresh_all()
@@ -169,6 +183,9 @@ func _process(delta: float) -> void:
 		_region_drag_end()
 	if ( _drag_origin or _drag_calib ) and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		_coord_drag_end()
+	if _panel_drag_side != "" and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		_panel_drag_end()
+	_layout_panel_handles()
 	# 悬停反馈：命中最近的组件 → 目标倍率 1.25 + 注释卡片
 	# hover_pick_enabled=false 时不接管悬停状态（测试/外部直接控制 _hovered_comp 与 hover_target）
 	if hover_pick_enabled and not project_data.is_empty() and not _dragging_comp and not _drag_region:
@@ -410,6 +427,8 @@ func _rebuild_ui() -> void:
 	_rebuild_inspector()
 	_left_panel.visible = not preview_mode
 	_right_panel.visible = not preview_mode
+	_left_handle.visible = not preview_mode
+	_right_handle.visible = not preview_mode
 	if preview_mode:
 		_set_status("预览模式：滚轮缩放 / 左键或中键拖拽 / 右键旋转 / 点击绿色跳转标记导航（Esc 返回编辑）")
 
@@ -419,6 +438,66 @@ func _build_ui_panels() -> void:
 	_build_left_panel()
 	_build_right_panel()
 	_build_statusbar()
+	_left_handle = _make_panel_handle("left")
+	_right_handle = _make_panel_handle("right")
+	_layout_panel_handles()
+
+
+## 面板宽度拖拽条：贴在面板内缘，悬停显示左右箭头光标
+func _make_panel_handle(side: String) -> Control:
+	var h := ColorRect.new()
+	h.color = Color(1.0, 1.0, 1.0, 0.12)
+	h.mouse_default_cursor_shape = Control.CURSOR_HSIZE
+	h.set_meta("side", side)
+	h.gui_input.connect(_on_panel_handle_input.bind(side))
+	_ui_root.add_child(h)
+	return h
+
+
+func _on_panel_handle_input(event: InputEvent, side: String) -> void:
+	var h: Control = _left_handle if side == "left" else _right_handle
+	if event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+		if (event as InputEventMouseButton).pressed:
+			var press_x := (h.get_global_transform() * (event as InputEventMouseButton).position).x
+			var edge_x := _panel_left_width if side == "left" \
+				else float(get_viewport().get_visible_rect().size.x) - _panel_right_width
+			_panel_drag_side = side
+			_panel_drag_offset = press_x - edge_x
+		elif _panel_drag_side == side:
+			_panel_drag_end()
+	elif event is InputEventMouseMotion and _panel_drag_side == side:
+		_panel_drag_to((h.get_global_transform() * (event as InputEventMouseMotion).position).x)
+
+
+func _panel_drag_to(global_x: float) -> void:
+	if _panel_drag_side == "left":
+		_panel_left_width = clampf(global_x - _panel_drag_offset, PANEL_LEFT_MIN, PANEL_LEFT_MAX)
+		if _left_panel != null and is_instance_valid(_left_panel):
+			_left_panel.offset_right = _panel_left_width
+	elif _panel_drag_side == "right":
+		var vp_w := get_viewport().get_visible_rect().size.x
+		_panel_right_width = clampf(vp_w - global_x + _panel_drag_offset, PANEL_RIGHT_MIN, PANEL_RIGHT_MAX)
+		if _right_panel != null and is_instance_valid(_right_panel):
+			_right_panel.offset_left = -_panel_right_width
+	_layout_panel_handles()
+
+
+func _panel_drag_end() -> void:
+	if _panel_drag_side == "":
+		return
+	Store.set_editor_setting("ui_left_width", _panel_left_width)
+	Store.set_editor_setting("ui_right_width", _panel_right_width)
+	_panel_drag_side = ""
+
+
+func _layout_panel_handles() -> void:
+	if _left_handle == null or _right_handle == null:
+		return
+	var vp := get_viewport().get_visible_rect().size
+	_left_handle.position = Vector2(_panel_left_width - 3.0, 56.0)
+	_left_handle.size = Vector2(8.0, vp.y - 96.0)
+	_right_handle.position = Vector2(vp.x - _panel_right_width - 5.0, 56.0)
+	_right_handle.size = Vector2(8.0, vp.y - 96.0)
 
 
 ## 悬停注释卡片：跟随鼠标的浮动面板，内容来自组件的 tooltip 数据
@@ -537,7 +616,7 @@ func _build_left_panel() -> void:
 	var left := PanelContainer.new()
 	left.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
 	left.offset_top = 56.0
-	left.offset_right = 230.0
+	left.offset_right = _panel_left_width
 	left.offset_bottom = -40.0
 	var left_scroll := ScrollContainer.new()
 	left_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -875,7 +954,7 @@ func _build_right_panel() -> void:
 	var right := PanelContainer.new()
 	right.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE)
 	right.offset_top = 56.0
-	right.offset_left = -300.0
+	right.offset_left = -_panel_right_width
 	right.offset_bottom = -40.0
 	var right_scroll := ScrollContainer.new()
 	right_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -1511,6 +1590,8 @@ func _set_preview_mode(on: bool) -> void:
 	_mode_btn.text = "编辑" if on else "预览"
 	_left_panel.visible = not on
 	_right_panel.visible = not on
+	_left_handle.visible = not on
+	_right_handle.visible = not on
 	camera.set_left_pan(false)
 	_cancel_tool_progress()
 	_clear_selection()

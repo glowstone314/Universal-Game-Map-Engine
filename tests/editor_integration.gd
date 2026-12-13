@@ -593,6 +593,58 @@ func _run() -> void:
 	# 23. 非悬停分隔线已移除
 	_check(not editor.selected_node.comp_data.has("separators"), "组件不再携带分隔线数据")
 
+	# 24. 左右面板宽度拖拽（走真实 gui_input 事件路径；宽度变化 = 鼠标位移，保留抓取点偏移）
+	var lw_before: float = editor._panel_left_width
+	var press24 := InputEventMouseButton.new()
+	press24.button_index = MOUSE_BUTTON_LEFT
+	press24.pressed = true
+	press24.position = Vector2(4.0, 300.0)
+	editor._on_panel_handle_input(press24, "left")
+	_check(editor._panel_drag_side == "left", "左面板拖拽条按下进入拖拽")
+	var press_gx: float = (editor._left_handle.get_global_transform() * press24.position).x
+	var motion24 := InputEventMouseMotion.new()
+	motion24.position = editor._left_handle.get_global_transform().affine_inverse() * Vector2(press_gx + 170.0, 300.0)
+	editor._on_panel_handle_input(motion24, "left")
+	_check(absf(editor._left_panel.offset_right - (lw_before + 170.0)) < 0.01,
+		"左面板宽度实时跟随拖拽（offset_right=%f）" % editor._left_panel.offset_right)
+	var release24 := InputEventMouseButton.new()
+	release24.button_index = MOUSE_BUTTON_LEFT
+	release24.pressed = false
+	release24.position = motion24.position
+	editor._on_panel_handle_input(release24, "left")
+	_check(editor._panel_drag_side == "", "松开结束拖拽")
+	_check(absf(float(Store.get_editor_setting("ui_left_width", 0.0)) - (lw_before + 170.0)) < 0.01,
+		"拖拽结果持久化到编辑器设置")
+	# 右面板 + 上限钳制
+	var rpress := InputEventMouseButton.new()
+	rpress.button_index = MOUSE_BUTTON_LEFT
+	rpress.pressed = true
+	rpress.position = Vector2(4.0, 300.0)
+	var rw_before: float = editor._panel_right_width
+	editor._on_panel_handle_input(rpress, "right")
+	var rmotion := InputEventMouseMotion.new()
+	# 拖到屏幕外极左 → 宽度顶到上限
+	rmotion.position = editor._right_handle.get_global_transform().affine_inverse() * Vector2(-50.0, 300.0)
+	editor._on_panel_handle_input(rmotion, "right")
+	_check(editor._panel_right_width == editor.PANEL_RIGHT_MAX, "右面板宽度钳制到上限")
+	var rrelease := InputEventMouseButton.new()
+	rrelease.button_index = MOUSE_BUTTON_LEFT
+	rrelease.pressed = false
+	rrelease.position = rmotion.position
+	editor._on_panel_handle_input(rrelease, "right")
+	# 重建面板后宽度保持
+	editor._rebuild_ui()
+	await get_tree().process_frame
+	_check(absf(editor._left_panel.offset_right - editor._panel_left_width) < 0.01
+		and absf(-editor._right_panel.offset_left - editor._panel_right_width) < 0.01,
+		"面板重建后宽度保持（不回默认值）")
+	# 清理：恢复默认宽度，避免影响后续用例与存档
+	editor._panel_left_width = 230.0
+	editor._panel_right_width = rw_before
+	Store.set_editor_setting("ui_left_width", 230.0)
+	Store.set_editor_setting("ui_right_width", rw_before)
+	editor._rebuild_ui()
+
 	# 清理
 	store.delete_project(pid)
 	if failures == 0:

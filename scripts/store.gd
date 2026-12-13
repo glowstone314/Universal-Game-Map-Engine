@@ -45,6 +45,15 @@ func set_ui_font_scale(v: float) -> void:
 	save_editor_settings()
 
 
+func get_editor_setting(key: String, def_val: Variant) -> Variant:
+	return editor_settings.get(key, def_val)
+
+
+func set_editor_setting(key: String, value: Variant) -> void:
+	editor_settings[key] = value
+	save_editor_settings()
+
+
 # ---------- 路径 ----------
 
 func _projects_root_abs() -> String:
