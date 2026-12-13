@@ -670,6 +670,101 @@ func _run() -> void:
 	_check(not editor._tip_card.visible, "移开后卡片隐藏")
 	editor.hover_pick_enabled = true
 
+	# 26. 方向键移动组件（Shift=10px；1 秒空闲自动合并为一条撤销记录）
+	editor._select_by_id(comp2_id)
+	var nudged: ComponentNode = editor.selected_node
+	var pos_before: Array = (nudged.comp_data["position"] as Array).duplicate()
+	var ev26 := InputEventKey.new()
+	ev26.keycode = KEY_RIGHT
+	ev26.pressed = true
+	editor._unhandled_input(ev26)
+	_check(absf(float((nudged.comp_data["position"] as Array)[0]) - (float(pos_before[0]) + 1.0)) < 0.001,
+		"右方向键组件 +1px")
+	_check(editor._nudge_pending, "移动进入待提交状态")
+	var ev26s := InputEventKey.new()
+	ev26s.keycode = KEY_UP
+	ev26s.shift_pressed = true
+	ev26s.pressed = true
+	editor._unhandled_input(ev26s)
+	_check(absf(float((nudged.comp_data["position"] as Array)[1]) - (float(pos_before[1]) - 10.0)) < 0.001,
+		"Shift+上方向键组件 -10px")
+	await get_tree().create_timer(1.2).timeout
+	_check(not editor._nudge_pending, "1 秒空闲后自动提交历史")
+	editor._undo()
+	editor._select_by_id(comp2_id)
+	var back: Array = editor.selected_node.comp_data["position"]
+	_check(absf(float(back[0]) - float(pos_before[0])) < 0.001
+		and absf(float(back[1]) - float(pos_before[1])) < 0.001, "撤销恢复移动前位置")
+	editor._redo()
+	editor._select_by_id(comp2_id)
+	var fwd: Array = editor.selected_node.comp_data["position"]
+	_check(absf(float(fwd[0]) - (float(pos_before[0]) + 1.0)) < 0.001, "重做恢复移动后位置")
+
+	# 27. 模板编辑 + 同步到所有实例
+	editor._select_by_id(comp2_id)
+	editor._template_name_input.text = "同步测试模板"
+	editor._on_create_template_confirmed()
+	var tpls: Array = editor.project_data["templates"]
+	var tpl_index: int = tpls.size() - 1
+	var tpl_id: String = String((tpls[tpl_index] as Dictionary)["id"])
+	editor._on_place_template(tpl_index)
+	editor._place_component_from_pending(Vector2(80.0, 80.0))
+	var inst1_id: String = String(editor.selected_node.comp_data["id"])
+	editor._on_place_template(tpl_index)
+	editor._place_component_from_pending(Vector2(120.0, 80.0))
+	# 给实例 1 配悬停注释（验证同步保留实例私有数据）
+	editor._select_by_id(inst1_id)
+	var inst1_data: Dictionary = editor.selected_node.comp_data
+	editor._on_tip_add_clicked("text", inst1_data)
+	# 统计实例数（2 个新放置；comp2 属于旧模板不算）
+	var count_before := 0
+	var inst1_before: Dictionary = {}
+	for d: Dictionary in editor.project_data["dimensions"]:
+		for m: Dictionary in d["maps"]:
+			for c: Dictionary in m["components"]:
+				var tid: Variant = c.get("template_id")
+				if tid != null and String(tid) == tpl_id:
+					count_before += 1
+					if String(c["id"]) == inst1_id:
+						inst1_before = c.duplicate(true)
+	_check(count_before == 2, "模板共 2 个实例（%d）" % count_before)
+	# 实例注释 = 模板继承（1 条）+ 新加（1 条）= 2 条
+	_check((inst1_before["tooltip"] as Dictionary).get("elements") != null
+		and ((inst1_before["tooltip"] as Dictionary)["elements"] as Array).size() == 2,
+		"实例悬停注释已配置（继承模板 + 新加）")
+	# 进入模板编辑：改文本、加文本、重命名
+	editor._on_edit_template(tpl_id)
+	_check(not editor._editing_template_id.is_empty(), "进入模板编辑模式")
+	var tpl27: Dictionary = editor._template_by_id(tpl_id)
+	editor._on_tpl_name_submitted("改名模板", tpl27)
+	_check(String(tpl27["name"]) == "改名模板", "模板重命名生效")
+	var n_texts: int = (tpl27["texts"] as Array).size()
+	editor._on_text_submitted("同步后的文本", tpl27["texts"], 0)
+	editor._on_tpl_add_text()
+	_check((tpl27["texts"] as Array).size() == n_texts + 1, "模板添加文本生效")
+	# 同步
+	editor._on_template_sync()
+	var inst1_after: Dictionary = {}
+	var synced := 0
+	for d: Dictionary in editor.project_data["dimensions"]:
+		for m: Dictionary in d["maps"]:
+			for c: Dictionary in m["components"]:
+				var tid2: Variant = c.get("template_id")
+				if tid2 != null and String(tid2) == tpl_id:
+					synced += 1
+					if String(c["id"]) == inst1_id:
+						inst1_after = c
+	_check(synced == 2, "同步覆盖全部 2 个实例")
+	_check(String(((inst1_after["texts"] as Array)[0] as Dictionary)["content"]) == "同步后的文本",
+		"实例文本已同步为模板内容")
+	_check((inst1_after["texts"] as Array).size() == n_texts + 1, "实例文本数量同步")
+	_check(absf(float((inst1_after["position"] as Array)[0]) - 80.0) < 0.001, "实例位置保留")
+	_check(((inst1_after["tooltip"] as Dictionary)["elements"] as Array).size() == 2,
+		"实例悬停注释保留（未被模板覆盖）")
+	# 退出模板编辑（画布选择会退出）
+	editor._select_by_id(comp2_id)
+	_check(editor._editing_template_id == "", "选择组件退出模板编辑模式")
+
 	# 清理
 	store.delete_project(pid)
 	if failures == 0:

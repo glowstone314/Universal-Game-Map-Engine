@@ -207,7 +207,7 @@ func component_from_template(template_data: Dictionary, pos: Vector2) -> Diction
 	var comp: Dictionary = template_data.duplicate(true)
 	comp.erase("name")
 	comp["id"] = gen_id("cmp")
-	comp["template_id"] = null
+	comp["template_id"] = String(template_data.get("id", ""))  # 记录来源模板，供同步
 	comp["position"] = [pos.x, pos.y]
 	return comp
 

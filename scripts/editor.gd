@@ -55,6 +55,13 @@ var _panel_drag_offset := 0.0  # 按下时鼠标与面板内缘的水平距离
 var _left_handle: Control
 var _right_handle: Control
 
+# 方向键移动（Shift=10px；1 秒无操作合并为一条撤销记录）
+var _nudge_pending := false
+var _nudge_idle := 0.0
+
+# 模板编辑模式：检查器直接编辑模板数据，可同步到所有使用该模板的组件
+var _editing_template_id := ""
+
 # 组件拖动状态
 var _dragging_comp := false
 var _drag_moved := false
@@ -186,6 +193,11 @@ func _process(delta: float) -> void:
 	if _panel_drag_side != "" and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		_panel_drag_end()
 	_layout_panel_handles()
+	# 方向键移动：1 秒无按键则把整段移动合并为一条撤销记录
+	if _nudge_pending:
+		_nudge_idle += delta
+		if _nudge_idle >= 1.0:
+			_nudge_commit()
 	# 悬停反馈：命中最近的组件 → 目标倍率 1.25 + 注释卡片
 	# hover_pick_enabled=false 时不接管悬停状态（测试/外部直接控制 _hovered_comp 与 hover_target）
 	if hover_pick_enabled and not project_data.is_empty() and not _dragging_comp and not _drag_region:
@@ -1293,8 +1305,134 @@ func _refresh_templates() -> void:
 		use_btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		use_btn.pressed.connect(_on_place_template.bind(i))
 		row.add_child(use_btn)
+		var edit_btn := Button.new()
+		edit_btn.text = "编辑"
+		edit_btn.tooltip_text = "编辑模板内容，可同步到所有使用该模板的组件"
+		edit_btn.pressed.connect(_on_edit_template.bind(String(templates[i]["id"])))
+		row.add_child(edit_btn)
 		row.add_child(_del_button(_on_del_template.bind(i)))
 		_template_box.add_child(row)
+
+
+## 进入模板编辑模式：检查器直接编辑模板数据
+func _on_edit_template(id: String) -> void:
+	_editing_template_id = id
+	_clear_selection()
+	_rebuild_inspector()
+	_set_status("编辑模板中：修改内容后点「同步」应用到所有使用该模板的组件")
+
+
+func _template_by_id(id: String) -> Dictionary:
+	for t: Dictionary in project_data.get("templates", []):
+		if String(t.get("id", "")) == id:
+			return t
+	return {}
+
+
+## 同步模板内容到所有使用该模板的组件（保留各实例的位置/缩放/跳转/悬停注释）
+func _on_template_sync() -> void:
+	var tpl := _template_by_id(_editing_template_id)
+	if tpl.is_empty():
+		return
+	_begin_mutation("同步模板")
+	var count := 0
+	for dim: Dictionary in project_data.get("dimensions", []):
+		for m: Dictionary in dim.get("maps", []):
+			var comps: Array = m.get("components", [])
+			for i in comps.size():
+				var c: Dictionary = comps[i]
+				var tid: Variant = c.get("template_id")  # 新组件 template_id 存 null，String(null) 会抛错
+				if tid == null or String(tid) != _editing_template_id:
+					continue
+				var new_c: Dictionary = tpl.duplicate(true)
+				new_c["id"] = String(c["id"])
+				new_c["template_id"] = _editing_template_id
+				new_c["position"] = c.get("position", [0.0, 0.0])
+				new_c["scale"] = c.get("scale", 1.0)
+				new_c["jump"] = c.get("jump")
+				new_c["tooltip"] = c.get("tooltip")
+				comps[i] = new_c
+				count += 1
+	_commit_mutation()
+	_refresh_all()
+	_set_status("已将模板同步到 %d 个组件" % count)
+
+
+func _on_exit_template_edit() -> void:
+	_editing_template_id = ""
+	_rebuild_inspector()
+
+
+func _on_tpl_name_submitted(new_name: String, tpl: Dictionary) -> void:
+	_begin_mutation("重命名模板")
+	tpl["name"] = new_name
+	_commit_mutation()
+	_refresh_templates()
+	_set_status("模板已重命名")
+
+
+func _on_tpl_add_text() -> void:
+	var tpl := _template_by_id(_editing_template_id)
+	if tpl.is_empty():
+		return
+	_begin_mutation("模板添加文本")
+	tpl["texts"].append(Store.new_text_item("新文本"))
+	_commit_mutation()
+	_after_mutation()
+
+
+## 模板编辑检查器：复用组件行构建器，直接操作模板数据
+func _build_template_editor() -> void:
+	var tpl := _template_by_id(_editing_template_id)
+	if tpl.is_empty():
+		_editing_template_id = ""
+		return
+
+	var title := Label.new()
+	title.text = "编辑模板"
+	title.add_theme_font_size_override("font_size", _fs(18))
+	_inspector_box.add_child(title)
+
+	var name_row := HBoxContainer.new()
+	var name_label := Label.new()
+	name_label.text = "名称"
+	name_row.add_child(name_label)
+	var name_edit := LineEdit.new()
+	name_edit.text = String(tpl.get("name", ""))
+	name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	name_edit.text_submitted.connect(_on_tpl_name_submitted.bind(tpl))
+	name_row.add_child(name_edit)
+	_inspector_box.add_child(name_row)
+
+	_section_header_into(_inspector_box, "文本")
+	var texts: Array = tpl.get("texts", [])
+	for i in texts.size():
+		_inspector_box.add_child(_text_row(texts, i))
+	var add_text_btn := Button.new()
+	add_text_btn.text = "+ 添加文本"
+	add_text_btn.pressed.connect(_on_tpl_add_text)
+	_inspector_box.add_child(add_text_btn)
+
+	_section_header_into(_inspector_box, "图标")
+	var icons: Array = tpl.get("icons", [])
+	for i in icons.size():
+		_inspector_box.add_child(_icon_row(icons, i))
+	var add_icon_btn := Button.new()
+	add_icon_btn.text = "+ 添加图标（选图片）"
+	add_icon_btn.pressed.connect(_open_file_dialog.bind("tpl_icon_add"))
+	_inspector_box.add_child(add_icon_btn)
+
+	_section_header_into(_inspector_box, "同步")
+	var sync_btn := Button.new()
+	sync_btn.text = "同步到所有组件"
+	sync_btn.tooltip_text = "把当前模板内容应用到所有使用该模板的组件（保留各实例的位置/缩放/跳转/注释）"
+	sync_btn.pressed.connect(_on_template_sync)
+	_inspector_box.add_child(sync_btn)
+	_inspector_box.add_child(_hint_label("位置/缩放/跳转/悬停注释为各实例私有，同步时保留"))
+	var exit_btn := Button.new()
+	exit_btn.text = "退出模板编辑"
+	exit_btn.pressed.connect(_on_exit_template_edit)
+	_inspector_box.add_child(exit_btn)
 
 
 func _on_save_as_template() -> void:
@@ -1653,9 +1791,12 @@ func _unhandled_input(event: InputEvent) -> void:
 				_commit_brush()
 	elif event is InputEventMouseMotion:
 		_on_canvas_motion(get_global_mouse_position())
-	elif event is InputEventKey and event.pressed and not event.echo:
+	elif event is InputEventKey and event.pressed:
 		var key := event as InputEventKey
-		if key.ctrl_pressed and key.keycode == KEY_S:
+		var is_arrow: bool = key.keycode in [KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN]
+		if is_arrow and selected_node != null and not key.ctrl_pressed:
+			_nudge_selected(key.keycode, key.shift_pressed)
+		elif not key.echo and key.ctrl_pressed and key.keycode == KEY_S:
 			_save_now()
 		elif key.ctrl_pressed and key.shift_pressed and key.keycode == KEY_Z:
 			_redo()
@@ -1663,14 +1804,14 @@ func _unhandled_input(event: InputEvent) -> void:
 			_redo()
 		elif key.ctrl_pressed and key.keycode == KEY_Z:
 			_undo()
-		elif key.keycode == KEY_DELETE:
+		elif not key.echo and key.keycode == KEY_DELETE:
 			_delete_selected()
-		elif key.keycode == KEY_ESCAPE:
+		elif not key.echo and key.keycode == KEY_ESCAPE:
 			if preview_mode:
 				_set_preview_mode(false)
 			elif active_tool != Tool.SELECT:
 				_set_tool(Tool.SELECT)
-		elif (key.keycode == KEY_ENTER or key.keycode == KEY_KP_ENTER) and active_tool == Tool.FILL_POLY:
+		elif not key.echo and (key.keycode == KEY_ENTER or key.keycode == KEY_KP_ENTER) and active_tool == Tool.FILL_POLY:
 			_finish_poly()
 
 
@@ -1899,6 +2040,7 @@ func _pick_color(local: Vector2, map_node: MapNode) -> void:
 
 
 func _do_select(world_pos: Vector2) -> void:
+	_editing_template_id = ""
 	# 0. 已选中区域的编辑手柄优先（必须在清空选中前判定）
 	var handle := _region_handle_at(world_pos)
 	if handle >= 0:
@@ -2427,6 +2569,7 @@ func _clear_selection() -> void:
 
 
 func _select_by_id(comp_id: String) -> void:
+	_editing_template_id = ""
 	for map_node in map_nodes:
 		for comp_node in map_node.component_nodes:
 			if String(comp_node.comp_data["id"]) == comp_id:
@@ -2458,7 +2601,9 @@ func _rebuild_inspector() -> void:
 		_inspector_box.remove_child(child)
 		child.queue_free()
 
-	if selected_node != null and is_instance_valid(selected_node):
+	if not _editing_template_id.is_empty() and not _template_by_id(_editing_template_id).is_empty():
+		_build_template_editor()
+	elif selected_node != null and is_instance_valid(selected_node):
 		_build_component_inspector()
 	elif not selected_region.is_empty():
 		_build_region_inspector()
@@ -3074,11 +3219,49 @@ func _delete_selected_region() -> void:
 	_after_mutation()
 
 
+# ---------- 方向键移动 ----------
+
+func _nudge_selected(keycode: int, shift: bool) -> void:
+	if selected_node == null or not is_instance_valid(selected_node):
+		return
+	var step := 10.0 if shift else 1.0
+	var d := Vector2.ZERO
+	match keycode:
+		KEY_LEFT:
+			d = Vector2(-step, 0.0)
+		KEY_RIGHT:
+			d = Vector2(step, 0.0)
+		KEY_UP:
+			d = Vector2(0.0, -step)
+		KEY_DOWN:
+			d = Vector2(0.0, step)
+	if d == Vector2.ZERO:
+		return
+	if not _nudge_pending:
+		_begin_mutation("方向键移动组件")
+		_nudge_pending = true
+	var pos: Array = selected_node.comp_data["position"]
+	pos[0] = float(pos[0]) + d.x
+	pos[1] = float(pos[1]) + d.y
+	selected_node.position = Geo.vec2(pos)
+	_nudge_idle = 0.0
+
+
+func _nudge_commit() -> void:
+	if not _nudge_pending:
+		return
+	_commit_mutation()
+	_nudge_pending = false
+	_nudge_idle = 0.0
+
+
 # ---------- 撤销 / 重做 ----------
 
 ## 提交前同步：把现场（含未走历史的改动，如坐标启停/实时位置）并入当前历史节点，
 ## 保证撤销不会把这类改动一并回退
 func _begin_mutation(_action_name: String) -> void:
+	if _nudge_pending:
+		_nudge_commit()  # 方向键移动先落一条历史，避免污染新快照基线
 	if _history_index >= 0 and _history_index < _history.size():
 		_history[_history_index] = project_data.duplicate(true)
 
@@ -3218,6 +3401,18 @@ func _on_file_selected(path: String) -> void:
 			var tip_el := Store.new_tip_element("icon")
 			tip_el["path"] = rel5
 			_ensure_tooltip(selected_node.comp_data)["elements"].append(tip_el)
+			_commit_mutation()
+			_after_mutation()
+		"tpl_icon_add":
+			var tpl_i := _template_by_id(_editing_template_id)
+			if tpl_i.is_empty():
+				return
+			var rel7 := Store.import_image(project_id, path)
+			if rel7 == "":
+				push_error("模板图标导入失败：%s" % path)
+				return
+			_begin_mutation("模板添加图标")
+			tpl_i["icons"].append(Store.new_icon_item(rel7))
 			_commit_mutation()
 			_after_mutation()
 		"tip_icon_replace":
