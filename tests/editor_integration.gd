@@ -508,6 +508,34 @@ func _run() -> void:
 	_check(icon_spr != null and icon_spr.scale.is_equal_approx(Vector2(1.0, 1.0)),
 		"图标节点缩放 = 适配比例 × 缩放（%s）" % (icon_spr.scale if icon_spr != null else Vector2.ZERO))
 
+	# 21. 悬停注释富样式：背景颜色/文字颜色/字号自定义
+	editor.hover_pick_enabled = false
+	editor._select_by_id(comp2_id)
+	var hover_comp21: ComponentNode = editor.selected_node  # 重新获取（中途 _refresh_all 后旧节点已释放）
+	var tip21: Dictionary = hover_comp21.comp_data["tooltip"]
+	var tip_texts: Array = tip21["texts"]
+	editor._on_tip_text_size_changed(24.0, tip_texts, 0)
+	editor._on_tip_text_color_changed(Color(1.0, 0.0, 0.0), tip_texts, 0)
+	_check(int(tip_texts[0]["font_size"]) == 24, "注释文字大小写入数据")
+	_check(Color(String(tip_texts[0]["color"])).is_equal_approx(Color(1.0, 0.0, 0.0)), "注释文字颜色写入数据")
+	editor._on_tip_bg_color_changed(Color(0.1, 0.2, 0.3), hover_comp21.comp_data)
+	var bg21 := Color(String(tip21.get("background_color", "")))
+	_check(absf(bg21.r - 0.1) < 0.02 and absf(bg21.g - 0.2) < 0.02, "注释背景颜色写入数据")
+	editor._hovered_comp = hover_comp21
+	editor._rebuild_tip_card()
+	_check(editor._tip_card.visible, "悬停注释卡片可见")
+	var sb21 := editor._tip_card.get_theme_stylebox("panel") as StyleBoxFlat
+	_check(sb21 != null and absf(sb21.bg_color.r - 0.1) < 0.02 and absf(sb21.bg_color.g - 0.2) < 0.02,
+		"卡片背景颜色应用（hex 往返容差）")
+	var tip_label: Label = editor._tip_box.get_child(0)
+	_check(tip_label is Label and tip_label.get_theme_font_size("font_size") == 24, "注释文字字号应用")
+	_check(tip_label.get_theme_color("font_color").is_equal_approx(Color(1.0, 0.0, 0.0)),
+		"注释文字颜色应用")
+	editor._hovered_comp = null
+	editor._rebuild_tip_card()
+	_check(not editor._tip_card.visible, "卡片隐藏")
+	editor.hover_pick_enabled = true
+
 	# 清理
 	store.delete_project(pid)
 	if failures == 0:

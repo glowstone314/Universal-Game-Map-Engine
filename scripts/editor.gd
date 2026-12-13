@@ -483,6 +483,8 @@ func _rebuild_tip_card() -> void:
 		sep.custom_minimum_size = Vector2(maxf(w, 60.0), maxf(float(s.get("width", 2.0)), 1.0))
 		_tip_box.add_child(sep)
 	_tip_card.visible = has_content
+	if has_content:
+		_apply_tip_card_style(_hovered_comp.comp_data)
 
 
 func _build_left_panel() -> void:
@@ -2417,10 +2419,22 @@ func _build_tooltip_editor(comp: Dictionary) -> void:
 		return
 	var t: Dictionary = tip
 
-	_section_header_into(_inspector_box, "注释·文本")
+	# 背景颜色（实时生效，不进历史）
+	_section_header_into(_inspector_box, "注释·背景颜色")
+	var bg_row := HBoxContainer.new()
+	bg_row.add_theme_constant_override("separation", 8)
+	var bg_btn := ColorPickerButton.new()
+	var bg_stored := String(t.get("background_color", ""))
+	bg_btn.color = Color(bg_stored) if bg_stored != "" else Color(0.07, 0.07, 0.11, 0.96)
+	bg_btn.custom_minimum_size = Vector2(48, 28)
+	bg_btn.color_changed.connect(_on_tip_bg_color_changed.bind(comp))
+	bg_row.add_child(bg_btn)
+	_inspector_box.add_child(bg_row)
+
+	_section_header_into(_inspector_box, "注释·文本（颜色/字号可调）")
 	var texts: Array = t.get("texts", [])
 	for i in texts.size():
-		_inspector_box.add_child(_text_row(texts, i))
+		_inspector_box.add_child(_tip_text_row(texts, i))
 	var add_text_btn := Button.new()
 	add_text_btn.text = "+ 添加文本"
 	add_text_btn.pressed.connect(_tip_add_text.bind(comp))
@@ -2429,7 +2443,7 @@ func _build_tooltip_editor(comp: Dictionary) -> void:
 	_section_header_into(_inspector_box, "注释·图标")
 	var icons: Array = t.get("icons", [])
 	for i in icons.size():
-		_inspector_box.add_child(_icon_row(icons, i))
+		_inspector_box.add_child(_icon_row(icons, i, true))
 	var add_icon_btn := Button.new()
 	add_icon_btn.text = "+ 添加图标（选图片）"
 	add_icon_btn.pressed.connect(_open_file_dialog.bind("tip_icon_add"))
@@ -2447,9 +2461,65 @@ func _build_tooltip_editor(comp: Dictionary) -> void:
 	_inspector_box.add_child(_del_button(_on_tooltip_remove.bind(comp)))
 
 
+## 注释文本富编辑行：内容 + 文字大小 + 文字颜色
+func _tip_text_row(items: Array, index: int) -> Control:
+	var item: Dictionary = items[index]
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 4)
+	var edit := LineEdit.new()
+	edit.text = String(item.get("content", ""))
+	edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	edit.text_submitted.connect(_on_text_submitted.bind(items, index))
+	row.add_child(edit)
+	var size_spin := SpinBox.new()
+	size_spin.min_value = 1.0
+	size_spin.max_value = 72.0
+	size_spin.value = float(item.get("font_size", 16))
+	size_spin.custom_minimum_size = Vector2(56, 0)
+	size_spin.tooltip_text = "文字大小"
+	size_spin.value_changed.connect(_on_tip_text_size_changed.bind(items, index))
+	row.add_child(size_spin)
+	var color_btn := ColorPickerButton.new()
+	color_btn.color = Color(String(item.get("color", "#ffffff")))
+	color_btn.custom_minimum_size = Vector2(36, 24)
+	color_btn.tooltip_text = "文字颜色"
+	color_btn.color_changed.connect(_on_tip_text_color_changed.bind(items, index))
+	row.add_child(color_btn)
+	row.add_child(_del_button(_on_del_text.bind(items, index)))
+	return row
+
+
+func _on_tip_text_size_changed(value: float, items: Array, index: int) -> void:
+	items[index]["font_size"] = int(value)
+	_rebuild_tip_card()
+
+
+func _on_tip_text_color_changed(color: Color, items: Array, index: int) -> void:
+	items[index]["color"] = color.to_html(false)
+	_rebuild_tip_card()
+
+
+## 背景颜色实时应用（仅当该组件正被悬停时卡片可见）
+func _on_tip_bg_color_changed(color: Color, comp: Dictionary) -> void:
+	_ensure_tooltip(comp)["background_color"] = color.to_html(true)
+	if _hovered_comp != null and is_instance_valid(_hovered_comp) \
+			and _hovered_comp.comp_data == comp:
+		_apply_tip_card_style(comp)
+
+
+## 把注释的背景颜色应用到卡片样式；未设置时用默认深色
+func _apply_tip_card_style(comp: Dictionary) -> void:
+	var sb := _tip_card.get_theme_stylebox("panel") as StyleBoxFlat
+	if sb == null:
+		return
+	var tip: Variant = comp.get("tooltip")
+	var c := String((tip as Dictionary).get("background_color", "")) if tip != null else ""
+	sb.bg_color = Color(c) if c != "" else Color(0.07, 0.07, 0.11, 0.96)
+
+
 func _ensure_tooltip(comp: Dictionary) -> Dictionary:
 	if comp.get("tooltip") == null:
-		comp["tooltip"] = {"icons": [], "texts": [], "separators": []}
+		comp["tooltip"] = {"icons": [], "texts": [], "separators": [], "background_color": ""}
 	return comp["tooltip"]
 
 
