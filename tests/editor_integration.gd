@@ -358,11 +358,26 @@ func _run() -> void:
 	editor._select_by_id(comp2_id)
 	var hover_comp: ComponentNode = editor.selected_node
 	editor._hovered_comp = hover_comp
-	editor._tip_add_text(hover_comp.comp_data)
-	editor._tip_add_separator(hover_comp.comp_data)
+	editor._on_tip_add_clicked("text", hover_comp.comp_data)
+	editor._on_tip_add_clicked("newline", hover_comp.comp_data)
+	editor._on_tip_add_clicked("separator", hover_comp.comp_data)
 	var tip16: Dictionary = hover_comp.comp_data["tooltip"]
-	_check((tip16["texts"] as Array).size() == 1 and (tip16["separators"] as Array).size() == 1,
-		"悬停注释数据创建（文本+分隔线）")
+	var els16: Array = tip16["elements"]
+	_check(els16.size() == 3 and String((els16[0] as Dictionary)["type"]) == "text"
+		and String((els16[1] as Dictionary)["type"]) == "newline"
+		and String((els16[2] as Dictionary)["type"]) == "separator",
+		"悬停注释有序元素创建（文本+换行+分隔线，按添加顺序）")
+	# 顺序调整：分隔线上移一位再下移还原
+	editor._tip_move(els16, 2, -1)
+	_check(String((els16[1] as Dictionary)["type"]) == "separator"
+		and String((els16[2] as Dictionary)["type"]) == "newline", "注释元素顺序可调整（上移）")
+	editor._tip_move(els16, 1, 1)
+	_check(String((els16[2] as Dictionary)["type"]) == "separator", "注释元素顺序可调整（下移还原）")
+	# 对齐设置
+	editor._on_tip_align_selected(1, hover_comp.comp_data)
+	_check(String(tip16["align"]) == "center", "注释对齐写入数据（居中）")
+	editor._on_tip_align_selected(0, hover_comp.comp_data)
+	_check(String(tip16["align"]) == "left", "注释对齐改回左对齐")
 	# 放大过渡动画
 	hover_comp.hover_target = editor.HOVER_SCALE
 	await get_tree().create_timer(0.5).timeout
@@ -378,7 +393,7 @@ func _run() -> void:
 	editor._hovered_comp = hover_comp
 	editor._rebuild_tip_card()
 	_check(editor._tip_card.visible and editor._tip_box.get_child_count() == 2,
-		"悬停显示注释卡片（1 文本 + 1 分隔线）")
+		"悬停显示注释卡片（文本行 + 分隔线行，换行折行）")
 	editor._hovered_comp = null
 	editor._rebuild_tip_card()
 	_check(not editor._tip_card.visible, "移开后隐藏注释卡片")
@@ -513,7 +528,7 @@ func _run() -> void:
 	editor._select_by_id(comp2_id)
 	var hover_comp21: ComponentNode = editor.selected_node  # 重新获取（中途 _refresh_all 后旧节点已释放）
 	var tip21: Dictionary = hover_comp21.comp_data["tooltip"]
-	var tip_texts: Array = tip21["texts"]
+	var tip_texts: Array = tip21["elements"]
 	editor._on_tip_text_size_changed(24.0, tip_texts, 0)
 	editor._on_tip_text_color_changed(Color(1.0, 0.0, 0.0), tip_texts, 0)
 	_check(int(tip_texts[0]["font_size"]) == 24, "注释文字大小写入数据")
@@ -527,14 +542,42 @@ func _run() -> void:
 	var sb21 := editor._tip_card.get_theme_stylebox("panel") as StyleBoxFlat
 	_check(sb21 != null and absf(sb21.bg_color.r - 0.1) < 0.02 and absf(sb21.bg_color.g - 0.2) < 0.02,
 		"卡片背景颜色应用（hex 往返容差）")
-	var tip_label: Label = editor._tip_box.get_child(0)
-	_check(tip_label is Label and tip_label.get_theme_font_size("font_size") == 24, "注释文字字号应用")
+	var tip_row21: HBoxContainer = editor._tip_box.get_child(0)
+	var tip_label: Label = tip_row21.get_child(0)
+	_check(tip_row21 is HBoxContainer and tip_label is Label
+		and tip_label.get_theme_font_size("font_size") == 24, "注释文字字号应用")
 	_check(tip_label.get_theme_color("font_color").is_equal_approx(Color(1.0, 0.0, 0.0)),
 		"注释文字颜色应用")
 	editor._hovered_comp = null
 	editor._rebuild_tip_card()
 	_check(not editor._tip_card.visible, "卡片隐藏")
 	editor.hover_pick_enabled = true
+
+	# 22. 组件文本：位置/大小/颜色自定义（非悬停）
+	editor._select_by_id(comp2_id)
+	editor._add_text()
+	var texts22: Array = editor.selected_node.comp_data["texts"]
+	var last22: int = texts22.size() - 1
+	editor._on_text_size_changed(22.0, texts22, last22)
+	editor._on_text_color_changed(Color(0.0, 1.0, 0.0), texts22, last22)
+	editor._on_text_offset_changed(30.0, 0, texts22, last22)
+	editor._on_text_offset_changed(40.0, 1, texts22, last22)
+	var t22: Dictionary = texts22[last22]
+	_check(int(t22["font_size"]) == 22 and Color(String(t22["color"])).is_equal_approx(Color(0.0, 1.0, 0.0)),
+		"组件文本字号/颜色写入数据")
+	_check(absf(float((t22["offset"] as Array)[0]) - 30.0) < 0.001
+		and absf(float((t22["offset"] as Array)[1]) - 40.0) < 0.001, "组件文本位置写入数据")
+	var node22: ComponentNode = editor.selected_node
+	var lbl22: Label = null
+	for c in node22.get_children():
+		if c is Label:
+			lbl22 = c
+	_check(lbl22 != null and lbl22.get_theme_font_size("font_size") == 22, "组件文本字号应用到节点")
+	_check(lbl22 != null and lbl22.get_theme_color("font_color").is_equal_approx(Color(0.0, 1.0, 0.0)),
+		"组件文本颜色应用到节点")
+
+	# 23. 非悬停分隔线已移除
+	_check(not editor.selected_node.comp_data.has("separators"), "组件不再携带分隔线数据")
 
 	# 清理
 	store.delete_project(pid)

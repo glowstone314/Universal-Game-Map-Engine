@@ -1,6 +1,6 @@
 class_name ComponentNode
 extends Node2D
-## 组件节点：图标 + 文本 + 分隔线 的容器。
+## 组件节点：图标 + 文本 的容器。
 ## 数据变化后整体重建子节点，简单可靠（组件数量级很小，不做增量更新）。
 
 var comp_data: Dictionary
@@ -46,8 +46,6 @@ func _rebuild_children() -> void:
 		child.queue_free()
 	for icon in comp_data.get("icons", []):
 		add_child(_make_icon(icon))
-	for sep in comp_data.get("separators", []):
-		add_child(_make_separator(sep))
 	for text in comp_data.get("texts", []):
 		add_child(_make_label(text))
 
@@ -65,18 +63,6 @@ func _make_icon(item: Dictionary) -> Sprite2D:
 		var base := want / longest if longest > 0.0 else 1.0
 		sprite.scale = Vector2.ONE * base * float(item.get("scale", 1.0))
 	return sprite
-
-
-func _make_separator(item: Dictionary) -> Line2D:
-	var line := Line2D.new()
-	line.name = "Separator"
-	line.points = PackedVector2Array([
-		Geo.vec2(item.get("from", [-40.0, 0.0])),
-		Geo.vec2(item.get("to", [40.0, 0.0])),
-	])
-	line.width = float(item.get("width", 2.0))
-	line.default_color = Color(String(item.get("color", "#ffffff")))
-	return line
 
 
 func _make_label(item: Dictionary) -> Label:

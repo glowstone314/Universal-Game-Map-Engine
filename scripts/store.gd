@@ -146,14 +146,28 @@ func new_icon_item(path: String) -> Dictionary:
 	return {"id": gen_id("icon"), "path": path, "offset": [0.0, 0.0], "size": 32.0, "scale": 1.0}
 
 
-func new_separator_item() -> Dictionary:
-	return {
-		"id": gen_id("sep"),
-		"from": [-40.0, 0.0],
-		"to": [40.0, 0.0],
-		"color": "#ffffff",
-		"width": 2.0,
-	}
+## 注释元素构造（悬浮注释有序元素流：text / icon / newline / separator）
+func new_tip_element(kind: String) -> Dictionary:
+	match kind:
+		"text":
+			var t := new_text_item("注释文本")
+			t["type"] = "text"
+			return t
+		"icon":
+			var i := new_icon_item("")
+			i["type"] = "icon"
+			return i
+		"newline":
+			return {"id": gen_id("nl"), "type": "newline"}
+		"separator":
+			return {
+				"id": gen_id("sep"),
+				"type": "separator",
+				"length": 120.0,
+				"width": 2.0,
+				"color": "#ffffff",
+			}
+	return {}
 
 
 func new_component(pos: Vector2) -> Dictionary:
@@ -165,7 +179,6 @@ func new_component(pos: Vector2) -> Dictionary:
 		"scale": 1.0,
 		"icons": [],
 		"texts": [],
-		"separators": [],
 		"jump": null,
 	}
 

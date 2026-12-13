@@ -444,6 +444,8 @@ func _build_tip_card() -> void:
 
 
 ## 依据当前悬停组件重建注释卡片内容；无注释或未悬停则隐藏
+## 依据当前悬停组件重建注释卡片内容；无注释或未悬停则隐藏
+## 元素按添加顺序流式渲染：文本/图标依次横向排列，「换行」折行，分隔线独占一行
 func _rebuild_tip_card() -> void:
 	for c in _tip_box.get_children():
 		_tip_box.remove_child(c)
@@ -452,41 +454,84 @@ func _rebuild_tip_card() -> void:
 		_tip_card.visible = false
 		return
 	var tip: Dictionary = _hovered_comp.comp_data.get("tooltip", {})
+	var els: Array = _tip_elements(tip)
+	var align_mode := BoxContainer.ALIGNMENT_BEGIN
+	match String(tip.get("align", "left")):
+		"center":
+			align_mode = BoxContainer.ALIGNMENT_CENTER
+		"right":
+			align_mode = BoxContainer.ALIGNMENT_END
 	var has_content := false
-	var icons: Array = tip.get("icons", [])
-	if icons.size() > 0:
-		has_content = true
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 8)
-		for icon: Dictionary in icons:
-			var tex := Store.load_texture_from_project(project_id, String(icon.get("path", "")))
-			var tr := TextureRect.new()
-			tr.texture = tex
-			tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-			tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-			var s := float(icon.get("size", 32))
-			tr.custom_minimum_size = Vector2(s, s)
-			row.add_child(tr)
-		_tip_box.add_child(row)
-	for t: Dictionary in tip.get("texts", []):
-		has_content = true
-		var lbl := Label.new()
-		lbl.text = String(t.get("content", ""))
-		lbl.add_theme_font_size_override("font_size", int(round(float(t.get("font_size", 16)) * ui_font_scale)))
-		lbl.add_theme_color_override("font_color", Color(String(t.get("color", "#ffffff"))))
-		_tip_box.add_child(lbl)
-	for s: Dictionary in tip.get("separators", []):
-		has_content = true
-		var sep := ColorRect.new()
-		sep.color = Color(String(s.get("color", "#ffffff")))
-		var w := absf(Geo.vec2(s.get("to", [0.0, 0.0])).x - Geo.vec2(s.get("from", [0.0, 0.0])).x)
-		sep.custom_minimum_size = Vector2(maxf(w, 60.0), maxf(float(s.get("width", 2.0)), 1.0))
-		_tip_box.add_child(sep)
+	var row := _new_tip_row()
+	for e: Dictionary in els:
+		match String(e.get("type", "text")):
+			"text":
+				has_content = true
+				var lbl := Label.new()
+				lbl.text = String(e.get("content", ""))
+				lbl.add_theme_font_size_override("font_size", int(round(float(e.get("font_size", 16)) * ui_font_scale)))
+				lbl.add_theme_color_override("font_color", Color(String(e.get("color", "#ffffff"))))
+				row.add_child(lbl)
+			"icon":
+				has_content = true
+				var tex := Store.load_texture_from_project(project_id, String(e.get("path", "")))
+				var tr := TextureRect.new()
+				tr.texture = tex
+				tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+				tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+				var sz := float(e.get("size", 32))
+				tr.custom_minimum_size = Vector2(sz, sz)
+				row.add_child(tr)
+			"newline":
+				_flush_tip_row(row, align_mode)
+				row = _new_tip_row()
+			"separator":
+				has_content = true
+				_flush_tip_row(row, align_mode)
+				var sep_row := HBoxContainer.new()
+				sep_row.alignment = align_mode
+				var sep := ColorRect.new()
+				sep.color = Color(String(e.get("color", "#ffffff")))
+				sep.custom_minimum_size = Vector2(maxf(float(e.get("length", 120.0)), 60.0), maxf(float(e.get("width", 2.0)), 1.0))
+				sep_row.add_child(sep)
+				_tip_box.add_child(sep_row)
+				row = _new_tip_row()
+	_flush_tip_row(row, align_mode)
 	_tip_card.visible = has_content
 	if has_content:
 		_apply_tip_card_style(_hovered_comp.comp_data)
 
 
+func _new_tip_row() -> HBoxContainer:
+	var r := HBoxContainer.new()
+	r.add_theme_constant_override("separation", 8)
+	return r
+
+
+func _flush_tip_row(row: HBoxContainer, align_mode: BoxContainer.AlignmentMode) -> void:
+	if row.get_child_count() == 0:
+		return
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.alignment = align_mode
+	_tip_box.add_child(row)
+
+
+## 注释有序元素列表；旧分组结构（icons/texts/separators）惰性迁移为 elements
+func _tip_elements(tip: Dictionary) -> Array:
+	if tip.has("elements"):
+		return tip["elements"]
+	var els: Array = []
+	for icon: Dictionary in tip.get("icons", []):
+		els.append({"type": "icon", "id": icon.get("id", ""), "path": icon.get("path", ""), "size": icon.get("size", 32.0)})
+	for t: Dictionary in tip.get("texts", []):
+		els.append({"type": "text", "id": t.get("id", ""), "content": t.get("content", ""),
+			"font_size": t.get("font_size", 16), "color": t.get("color", "#ffffff")})
+	for sp: Dictionary in tip.get("separators", []):
+		var w := absf(Geo.vec2(sp.get("to", [0.0, 0.0])).x - Geo.vec2(sp.get("from", [0.0, 0.0])).x)
+		els.append({"type": "separator", "id": sp.get("id", ""), "length": maxf(w, 60.0),
+			"width": sp.get("width", 2.0), "color": sp.get("color", "#ffffff")})
+	tip["elements"] = els
+	return els
 func _build_left_panel() -> void:
 	var left := PanelContainer.new()
 	left.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
@@ -2387,107 +2432,205 @@ func _build_component_inspector() -> void:
 	add_icon_btn.pressed.connect(_open_file_dialog.bind("icon_add"))
 	_inspector_box.add_child(add_icon_btn)
 
-	_section_header_into(_inspector_box, "分隔线")
-	var seps: Array = comp.get("separators", [])
-	for i in seps.size():
-		_inspector_box.add_child(_separator_row(seps, i))
-	var add_sep_btn := Button.new()
-	add_sep_btn.text = "+ 添加分隔线"
-	add_sep_btn.pressed.connect(_add_separator)
-	_inspector_box.add_child(add_sep_btn)
-
 	_build_jump_editor(comp)
 	_build_tooltip_editor(comp)
 
 
 ## 悬停注释编辑：注释内容与组件元素同构（文字/图标/分隔线）
+## 悬停注释编辑：有序元素流（文本/图标/换行/分隔线），可调顺序与对齐
 func _build_tooltip_editor(comp: Dictionary) -> void:
 	_section_header_into(_inspector_box, "悬停注释")
-	var tip: Variant = comp.get("tooltip")
 	_inspector_box.add_child(_hint_label("鼠标悬停在组件上时放大 1.25 倍并显示注释"))
-	if tip == null or ((tip as Dictionary).get("texts", []) as Array).is_empty() \
-			and ((tip as Dictionary).get("icons", []) as Array).is_empty() \
-			and ((tip as Dictionary).get("separators", []) as Array).is_empty():
-		var add_btn := Button.new()
-		add_btn.text = "+ 添加注释文本"
-		add_btn.pressed.connect(_tip_add_text.bind(comp))
-		_inspector_box.add_child(add_btn)
-		var add_sep_btn := Button.new()
-		add_sep_btn.text = "+ 添加注释分隔线"
-		add_sep_btn.pressed.connect(_tip_add_separator.bind(comp))
-		_inspector_box.add_child(add_sep_btn)
+	var tip: Variant = comp.get("tooltip")
+	var has_els := false
+	if tip != null:
+		has_els = not (_tip_elements(tip as Dictionary) as Array).is_empty()
+	if not has_els:
+		_inspector_box.add_child(_tip_add_buttons(comp))
 		return
 	var t: Dictionary = tip
+	var els: Array = _tip_elements(t)
 
-	# 背景颜色（实时生效，不进历史）
-	_section_header_into(_inspector_box, "注释·背景颜色")
-	var bg_row := HBoxContainer.new()
-	bg_row.add_theme_constant_override("separation", 8)
+	# 背景颜色 + 对齐
+	_section_header_into(_inspector_box, "注释·样式")
+	var style_row := HBoxContainer.new()
+	style_row.add_theme_constant_override("separation", 8)
 	var bg_btn := ColorPickerButton.new()
 	var bg_stored := String(t.get("background_color", ""))
 	bg_btn.color = Color(bg_stored) if bg_stored != "" else Color(0.07, 0.07, 0.11, 0.96)
 	bg_btn.custom_minimum_size = Vector2(48, 28)
+	bg_btn.tooltip_text = "背景颜色"
 	bg_btn.color_changed.connect(_on_tip_bg_color_changed.bind(comp))
-	bg_row.add_child(bg_btn)
-	_inspector_box.add_child(bg_row)
+	style_row.add_child(bg_btn)
+	var align_opt := OptionButton.new()
+	align_opt.add_item("左对齐")
+	align_opt.add_item("居中")
+	align_opt.add_item("右对齐")
+	align_opt.select({"left": 0, "center": 1, "right": 2}.get(String(t.get("align", "left")), 0))
+	align_opt.item_selected.connect(_on_tip_align_selected.bind(comp))
+	style_row.add_child(align_opt)
+	_inspector_box.add_child(style_row)
 
-	_section_header_into(_inspector_box, "注释·文本（颜色/字号可调）")
-	var texts: Array = t.get("texts", [])
-	for i in texts.size():
-		_inspector_box.add_child(_tip_text_row(texts, i))
-	var add_text_btn := Button.new()
-	add_text_btn.text = "+ 添加文本"
-	add_text_btn.pressed.connect(_tip_add_text.bind(comp))
-	_inspector_box.add_child(add_text_btn)
-
-	_section_header_into(_inspector_box, "注释·图标")
-	var icons: Array = t.get("icons", [])
-	for i in icons.size():
-		_inspector_box.add_child(_icon_row(icons, i, true))
-	var add_icon_btn := Button.new()
-	add_icon_btn.text = "+ 添加图标（选图片）"
-	add_icon_btn.pressed.connect(_open_file_dialog.bind("tip_icon_add"))
-	_inspector_box.add_child(add_icon_btn)
-
-	_section_header_into(_inspector_box, "注释·分隔线")
-	var seps: Array = t.get("separators", [])
-	for i in seps.size():
-		_inspector_box.add_child(_separator_row(seps, i))
-	var add_sep_btn := Button.new()
-	add_sep_btn.text = "+ 添加分隔线"
-	add_sep_btn.pressed.connect(_tip_add_separator.bind(comp))
-	_inspector_box.add_child(add_sep_btn)
+	# 有序元素列表
+	_section_header_into(_inspector_box, "注释·内容（↑↓ 调整顺序）")
+	for i in els.size():
+		_inspector_box.add_child(_tip_element_row(els, i))
+	_inspector_box.add_child(_tip_add_buttons(comp))
 
 	_inspector_box.add_child(_del_button(_on_tooltip_remove.bind(comp)))
 
 
-## 注释文本富编辑行：内容 + 文字大小 + 文字颜色
-func _tip_text_row(items: Array, index: int) -> Control:
-	var item: Dictionary = items[index]
+func _tip_add_buttons(comp: Dictionary) -> HBoxContainer:
+	var add_row := HBoxContainer.new()
+	add_row.add_theme_constant_override("separation", 4)
+	for kind in ["text", "icon", "newline", "separator"]:
+		var b := Button.new()
+		b.text = _tip_kind_label(kind)
+		b.pressed.connect(_on_tip_add_clicked.bind(kind, comp))
+		add_row.add_child(b)
+	return add_row
+
+
+func _tip_kind_label(kind: String) -> String:
+	match kind:
+		"text":
+			return "+ 文本"
+		"icon":
+			return "+ 图标"
+		"newline":
+			return "+ 换行"
+		"separator":
+			return "+ 分隔线"
+	return kind
+
+
+func _on_tip_add_clicked(kind: String, comp: Dictionary) -> void:
+	if kind == "icon":
+		if selected_node == null:
+			return
+		_open_file_dialog("tip_icon_add")
+		return
+	_begin_mutation("添加注释元素")
+	_ensure_tooltip(comp)["elements"].append(Store.new_tip_element(kind))
+	_commit_mutation()
+	_after_mutation()
+	_refresh_hover_card()
+
+
+## 有序元素行：按类型给行内控件 + 上移/下移/删除
+func _tip_element_row(els: Array, index: int) -> Control:
+	var item: Dictionary = els[index]
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 4)
-	var edit := LineEdit.new()
-	edit.text = String(item.get("content", ""))
-	edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	edit.text_submitted.connect(_on_text_submitted.bind(items, index))
-	row.add_child(edit)
-	var size_spin := SpinBox.new()
-	size_spin.min_value = 1.0
-	size_spin.max_value = 72.0
-	size_spin.value = float(item.get("font_size", 16))
-	size_spin.custom_minimum_size = Vector2(56, 0)
-	size_spin.tooltip_text = "文字大小"
-	size_spin.value_changed.connect(_on_tip_text_size_changed.bind(items, index))
-	row.add_child(size_spin)
-	var color_btn := ColorPickerButton.new()
-	color_btn.color = Color(String(item.get("color", "#ffffff")))
-	color_btn.custom_minimum_size = Vector2(36, 24)
-	color_btn.tooltip_text = "文字颜色"
-	color_btn.color_changed.connect(_on_tip_text_color_changed.bind(items, index))
-	row.add_child(color_btn)
-	row.add_child(_del_button(_on_del_text.bind(items, index)))
+	match String(item.get("type", "text")):
+		"text":
+			var edit := LineEdit.new()
+			edit.text = String(item.get("content", ""))
+			edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			edit.text_submitted.connect(_on_text_submitted.bind(els, index))
+			row.add_child(edit)
+			var size_spin := SpinBox.new()
+			size_spin.min_value = 1.0
+			size_spin.max_value = 72.0
+			size_spin.value = float(item.get("font_size", 16))
+			size_spin.custom_minimum_size = Vector2(52, 0)
+			size_spin.tooltip_text = "文字大小"
+			size_spin.value_changed.connect(_on_tip_text_size_changed.bind(els, index))
+			row.add_child(size_spin)
+			var color_btn := ColorPickerButton.new()
+			color_btn.color = Color(String(item.get("color", "#ffffff")))
+			color_btn.custom_minimum_size = Vector2(36, 24)
+			color_btn.tooltip_text = "文字颜色"
+			color_btn.color_changed.connect(_on_tip_text_color_changed.bind(els, index))
+			row.add_child(color_btn)
+		"icon":
+			var path_label := Label.new()
+			var file_name := String(item.get("path", "")).get_file()
+			path_label.text = file_name if file_name != "" else "（未设置）"
+			path_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			path_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			row.add_child(path_label)
+			var change_btn := Button.new()
+			change_btn.text = "换图"
+			change_btn.pressed.connect(_on_tip_icon_replace.bind(els, index))
+			row.add_child(change_btn)
+		"newline":
+			var lbl := Label.new()
+			lbl.text = "换行"
+			lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			row.add_child(lbl)
+		"separator":
+			var lbl2 := Label.new()
+			lbl2.text = "分隔线"
+			row.add_child(lbl2)
+			var len_spin := SpinBox.new()
+			len_spin.min_value = 60.0
+			len_spin.max_value = 600.0
+			len_spin.value = float(item.get("length", 120.0))
+			len_spin.custom_minimum_size = Vector2(64, 0)
+			len_spin.tooltip_text = "长度"
+			len_spin.value_changed.connect(_on_tip_sep_changed.bind("length", els, index))
+			row.add_child(len_spin)
+			var w_spin := SpinBox.new()
+			w_spin.min_value = 1.0
+			w_spin.max_value = 20.0
+			w_spin.value = float(item.get("width", 2.0))
+			w_spin.custom_minimum_size = Vector2(48, 0)
+			w_spin.tooltip_text = "粗细"
+			w_spin.value_changed.connect(_on_tip_sep_changed.bind("width", els, index))
+			row.add_child(w_spin)
+	var up_btn := _mini_btn("↑", "上移")
+	up_btn.pressed.connect(_tip_move.bind(els, index, -1))
+	row.add_child(up_btn)
+	var down_btn := _mini_btn("↓", "下移")
+	down_btn.pressed.connect(_tip_move.bind(els, index, 1))
+	row.add_child(down_btn)
+	row.add_child(_del_button(_tip_del.bind(els, index)))
 	return row
 
+
+func _mini_btn(text: String, tip_text: String) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.tooltip_text = tip_text
+	b.custom_minimum_size = Vector2(28, 0)
+	return b
+
+
+func _on_tip_align_selected(idx: int, comp: Dictionary) -> void:
+	_ensure_tooltip(comp)["align"] = ["left", "center", "right"][idx]
+	_refresh_hover_card()
+
+
+func _on_tip_sep_changed(value: float, field: String, els: Array, index: int) -> void:
+	els[index][field] = value
+	_refresh_hover_card()
+
+
+func _tip_move(els: Array, index: int, dir: int) -> void:
+	var j := index + dir
+	if j < 0 or j >= els.size():
+		return
+	_begin_mutation("调整注释顺序")
+	var item: Dictionary = els[index]
+	els.remove_at(index)
+	els.insert(j, item)
+	_commit_mutation()
+	_after_mutation()
+	_refresh_hover_card()
+
+
+func _tip_del(els: Array, index: int) -> void:
+	_begin_mutation("删除注释元素")
+	els.remove_at(index)
+	_commit_mutation()
+	_after_mutation()
+	_refresh_hover_card()
+
+
+func _refresh_hover_card() -> void:
+	if _hovered_comp != null and is_instance_valid(_hovered_comp):
+		_rebuild_tip_card()
 
 func _on_tip_text_size_changed(value: float, items: Array, index: int) -> void:
 	items[index]["font_size"] = int(value)
@@ -2519,22 +2662,10 @@ func _apply_tip_card_style(comp: Dictionary) -> void:
 
 func _ensure_tooltip(comp: Dictionary) -> Dictionary:
 	if comp.get("tooltip") == null:
-		comp["tooltip"] = {"icons": [], "texts": [], "separators": [], "background_color": ""}
-	return comp["tooltip"]
-
-
-func _tip_add_text(comp: Dictionary) -> void:
-	_begin_mutation("添加注释文本")
-	_ensure_tooltip(comp)["texts"].append(Store.new_text_item("注释文本"))
-	_commit_mutation()
-	_after_mutation()
-
-
-func _tip_add_separator(comp: Dictionary) -> void:
-	_begin_mutation("添加注释分隔线")
-	_ensure_tooltip(comp)["separators"].append(Store.new_separator_item())
-	_commit_mutation()
-	_after_mutation()
+		comp["tooltip"] = {"elements": [], "align": "left", "background_color": ""}
+	var t: Dictionary = comp["tooltip"]
+	_tip_elements(t)  # 旧分组结构惰性迁移为 elements
+	return t
 
 
 func _on_tooltip_remove(comp: Dictionary) -> void:
@@ -2643,17 +2774,62 @@ func _build_region_inspector() -> void:
 		_inspector_box.add_child(insert_btn)
 
 
+## 组件文本行：内容 + 位置 X/Y + 字号 + 颜色（位置/字号/颜色实时生效，不进历史）
 func _text_row(items: Array, index: int) -> Control:
+	var item: Dictionary = items[index]
 	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 4)
 	var edit := LineEdit.new()
-	edit.text = String(items[index].get("content", ""))
+	edit.text = String(item.get("content", ""))
 	edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	edit.text_submitted.connect(_on_text_submitted.bind(items, index))
 	row.add_child(edit)
+	for axis in 2:
+		var pos_spin := SpinBox.new()
+		pos_spin.min_value = -2000.0
+		pos_spin.max_value = 2000.0
+		var off: Array = item.get("offset", [0.0, 24.0])
+		pos_spin.value = float(off[axis])
+		pos_spin.custom_minimum_size = Vector2(56, 0)
+		pos_spin.tooltip_text = "位置 X" if axis == 0 else "位置 Y"
+		pos_spin.value_changed.connect(_on_text_offset_changed.bind(axis, items, index))
+		row.add_child(pos_spin)
+	var size_spin := SpinBox.new()
+	size_spin.min_value = 1.0
+	size_spin.max_value = 72.0
+	size_spin.value = float(item.get("font_size", 16))
+	size_spin.custom_minimum_size = Vector2(52, 0)
+	size_spin.tooltip_text = "文字大小"
+	size_spin.value_changed.connect(_on_text_size_changed.bind(items, index))
+	row.add_child(size_spin)
+	var color_btn := ColorPickerButton.new()
+	color_btn.color = Color(String(item.get("color", "#ffffff")))
+	color_btn.custom_minimum_size = Vector2(36, 24)
+	color_btn.tooltip_text = "文字颜色"
+	color_btn.color_changed.connect(_on_text_color_changed.bind(items, index))
+	row.add_child(color_btn)
 	row.add_child(_del_button(_on_del_text.bind(items, index)))
 	return row
 
 
+func _on_text_offset_changed(value: float, axis: int, items: Array, index: int) -> void:
+	var off: Array = items[index].get("offset", [0.0, 24.0])
+	off[axis] = value
+	items[index]["offset"] = off
+	if selected_node != null and is_instance_valid(selected_node):
+		selected_node.refresh_visual()
+
+
+func _on_text_size_changed(value: float, items: Array, index: int) -> void:
+	items[index]["font_size"] = int(value)
+	if selected_node != null and is_instance_valid(selected_node):
+		selected_node.refresh_visual()
+
+
+func _on_text_color_changed(color: Color, items: Array, index: int) -> void:
+	items[index]["color"] = color.to_html(false)
+	if selected_node != null and is_instance_valid(selected_node):
+		selected_node.refresh_visual()
 func _icon_row(items: Array, index: int, for_tip := false) -> Control:
 	var row := HBoxContainer.new()
 	var item: Dictionary = items[index]
@@ -2691,24 +2867,13 @@ func _on_icon_scale_changed(value: float, items: Array, index: int) -> void:
 		selected_node.refresh_visual()
 
 
-func _separator_row(items: Array, index: int) -> Control:
-	var row := HBoxContainer.new()
-	var item: Dictionary = items[index]
-	var label := Label.new()
-	label.text = "分隔线（宽 %.0f）" % float(item.get("width", 2.0))
-	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_child(label)
-	row.add_child(_del_button(_on_del_separator.bind(items, index)))
-	return row
-
-
-# ---------- 检查器操作：组件元素 ----------
 
 func _on_text_submitted(new_text: String, items: Array, index: int) -> void:
 	_begin_mutation("修改文本")
 	items[index]["content"] = new_text
 	_commit_mutation()
 	_after_mutation()
+	_refresh_hover_card()
 
 
 func _on_del_text(items: Array, index: int) -> void:
@@ -2731,12 +2896,6 @@ func _on_del_icon(items: Array, index: int) -> void:
 	_after_mutation()
 
 
-func _on_del_separator(items: Array, index: int) -> void:
-	_begin_mutation("删除分隔线")
-	items.remove_at(index)
-	_commit_mutation()
-	_after_mutation()
-
 
 func _add_text() -> void:
 	if selected_node == null:
@@ -2746,14 +2905,6 @@ func _add_text() -> void:
 	_commit_mutation()
 	_after_mutation()
 
-
-func _add_separator() -> void:
-	if selected_node == null:
-		return
-	_begin_mutation("添加分隔线")
-	selected_node.comp_data["separators"].append(Store.new_separator_item())
-	_commit_mutation()
-	_after_mutation()
 
 
 func _on_position_changed(value: float, axis: int) -> void:
@@ -2981,7 +3132,9 @@ func _on_file_selected(path: String) -> void:
 				push_error("注释图标导入失败：%s" % path)
 				return
 			_begin_mutation("添加注释图标")
-			_ensure_tooltip(selected_node.comp_data)["icons"].append(Store.new_icon_item(rel5))
+			var tip_el := Store.new_tip_element("icon")
+			tip_el["path"] = rel5
+			_ensure_tooltip(selected_node.comp_data)["elements"].append(tip_el)
 			_commit_mutation()
 			_after_mutation()
 		"tip_icon_replace":

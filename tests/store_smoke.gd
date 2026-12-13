@@ -49,7 +49,6 @@ func _run() -> void:
 	# 4. 追加组件/区域/模板并保存
 	var comp: Dictionary = store.new_component(Vector2(128, 256))
 	comp["texts"].append(store.new_text_item("物资点"))
-	comp["separators"].append(store.new_separator_item())
 	(dims[0]["maps"][0] as Dictionary)["components"].append(comp)
 	(dims[0]["maps"][0] as Dictionary)["regions"].append(
 		store.new_region("rect", {"a": [0.0, 0.0], "b": [100.0, 80.0]}, Color(0.2, 0.5, 0.9), "water"))
