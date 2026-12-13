@@ -754,7 +754,9 @@ func _run() -> void:
 					synced += 1
 					if String(c["id"]) == inst1_id:
 						inst1_after = c
-	_check(synced == 2, "同步覆盖全部 2 个实例")
+	# comp1 的元素 id 链式存在于两个模板（comp1→测试模板→comp2→改名模板），
+	# 指纹回绑把它归入最后匹配的模板 → 同步实例从 2 变 3（自动识别在工作）
+	_check(synced == 3, "同步覆盖全部实例（含指纹自动回绑的旧组件，%d）" % synced)
 	_check(String(((inst1_after["texts"] as Array)[0] as Dictionary)["content"]) == "同步后的文本",
 		"实例文本已同步为模板内容")
 	_check((inst1_after["texts"] as Array).size() == n_texts + 1, "实例文本数量同步")
@@ -771,16 +773,11 @@ func _run() -> void:
 	editor._select_by_id(comp2_id)
 	_check(editor._editing_template_id == "", "选择组件退出模板编辑模式")
 
-	# 28. 旧实例绑定模板 + 单实例同步（修复前放置的组件没有 template_id 记录）
-	var unbound_id := ""
-	for d: Dictionary in editor.project_data["dimensions"]:
-		for m: Dictionary in d["maps"]:
-			for c: Dictionary in m["components"]:
-				if c.get("template_id") == null and (c["texts"] as Array).size() > 0 and unbound_id == "":
-					unbound_id = String(c["id"])
-	_check(unbound_id != "", "存在未绑定模板的旧组件")
-	editor._select_by_id(unbound_id)
-	var old_comp: Dictionary = editor.selected_node.comp_data
+	# 28. 手动绑定模板 + 单实例同步（全新组件无元素指纹，不会被自动回绑）
+	editor._place_component_from_pending(Vector2(60.0, 300.0))  # 空 pending → 全新组件
+	editor._add_text()
+	var bind_comp: Dictionary = editor.selected_node.comp_data
+	_check(bind_comp.get("template_id") == null, "新组件未绑定模板")
 	var tpl_ids28: Array = []
 	var bind_idx := 0
 	for i in (editor.project_data["templates"] as Array).size():
@@ -788,22 +785,39 @@ func _run() -> void:
 		tpl_ids28.append(String(t28["id"]))
 		if String(t28["id"]) == tpl_id:
 			bind_idx = i + 1
-	editor._on_comp_tpl_selected(bind_idx, old_comp, tpl_ids28)
-	_check(String(old_comp["template_id"]) == tpl_id, "旧组件绑定模板生效")
-	var pos28: Array = (old_comp["position"] as Array).duplicate()
-	editor._on_sync_from_template(old_comp)
-	editor._select_by_id(unbound_id)
+	editor._on_comp_tpl_selected(bind_idx, bind_comp, tpl_ids28)
+	_check(String(bind_comp["template_id"]) == tpl_id, "手动绑定模板生效")
+	var pos28: Array = (bind_comp["position"] as Array).duplicate()
+	editor._on_sync_from_template(bind_comp)
+	editor._select_by_id(String(bind_comp["id"]))
 	var synced28: Dictionary = editor.selected_node.comp_data
 	_check(String(((synced28["texts"] as Array)[0] as Dictionary)["content"]) == "同步后的文本",
-		"旧组件已从模板同步内容")
+		"绑定后单实例同步生效")
 	_check(absf(float((synced28["position"] as Array)[0]) - float(pos28[0])) < 0.001, "单实例同步保留位置")
 	_check(String(synced28["template_id"]) == tpl_id, "单实例同步保留绑定")
-	# 未绑定时同步给出提示不生效
-	var tid28: Variant = synced28.get("template_id")
-	synced28["template_id"] = null
-	editor._on_sync_from_template(synced28)
+	# 未绑定提示（无文本元素 → 无指纹 → 不被回绑）
+	editor._place_component_from_pending(Vector2(200.0, 300.0))
+	var fresh28: Dictionary = editor.selected_node.comp_data
+	editor._on_sync_from_template(fresh28)
 	_check(editor._status_label.text.contains("未绑定模板"), "未绑定模板时提示而非报错")
-	synced28["template_id"] = tid28
+
+	# 29. 旧实例自动识别：元素 id 指纹匹配回绑来源模板（修复前放置/复制的组件无来源记录）
+	editor._select_by_id(inst1_id)
+	var c29: Dictionary = editor.selected_node.comp_data
+	c29["template_id"] = null  # 模拟旧实例
+	var rebinds29: int = editor._rebind_legacy_templates()
+	_check(rebinds29 >= 1, "指纹识别回绑旧实例")
+	_check(String(c29["template_id"]) == tpl_id, "旧实例识别为正确模板")
+	# 批量同步内置识别：抹掉绑定后直接同步，实例仍被覆盖
+	c29["template_id"] = null
+	editor._on_edit_template(tpl_id)
+	var tpl29: Dictionary = editor._template_by_id(tpl_id)
+	editor._on_text_submitted("指纹同步文本", tpl29["texts"], 0)
+	editor._on_template_sync()
+	editor._select_by_id(inst1_id)
+	var c29b: Dictionary = editor.selected_node.comp_data
+	_check(String(((c29b["texts"] as Array)[0] as Dictionary)["content"]) == "指纹同步文本",
+		"旧实例在批量同步中被自动识别并覆盖")
 
 	# 清理
 	store.delete_project(pid)

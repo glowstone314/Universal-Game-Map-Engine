@@ -164,6 +164,7 @@ func _ready() -> void:
 		Store.current_project_id = ""
 		get_tree().change_scene_to_file.call_deferred(MAIN_MENU_SCENE)
 		return
+	_rebind_legacy_templates()  # 旧实例按元素 id 指纹自动回绑来源模板（静默数据规范化）
 	current_map_id = ""
 	_history = [project_data.duplicate(true)]
 	_history_index = 0
@@ -1329,8 +1330,53 @@ func _template_by_id(id: String) -> Dictionary:
 	return {}
 
 
+## 旧实例自动识别：同步功能上线前放置（或复制）的组件 template_id 为 null，
+## 但放置时是从模板深拷贝的——文本/图标元素 id 全局唯一且随拷贝保留，
+## 以元素 id 为指纹反查来源模板并回绑（静默数据规范化，不进撤销历史）
+func _rebind_legacy_templates() -> int:
+	var tpl_text_ids := {}   # 元素 id -> template_id
+	var tpl_icon_ids := {}
+	for t: Dictionary in project_data.get("templates", []):
+		var tid := String(t.get("id", ""))
+		if tid == "":
+			continue
+		for e: Dictionary in t.get("texts", []):
+			var eid := String(e.get("id", ""))
+			if eid != "":
+				tpl_text_ids[eid] = tid
+		for e: Dictionary in t.get("icons", []):
+			var eid: String = String(e.get("id", ""))
+			if eid != "":
+				tpl_icon_ids[eid] = tid
+	if tpl_text_ids.is_empty() and tpl_icon_ids.is_empty():
+		return 0
+	var rebinds := 0
+	for dim: Dictionary in project_data.get("dimensions", []):
+		for m: Dictionary in dim.get("maps", []):
+			for c: Dictionary in m.get("components", []):
+				if c.get("template_id") != null:
+					continue
+				var hit := ""
+				for e: Dictionary in c.get("texts", []):
+					var eid := String(e.get("id", ""))
+					if eid != "" and tpl_text_ids.has(eid):
+						hit = String(tpl_text_ids[eid])
+						break
+				if hit == "":
+					for e: Dictionary in c.get("icons", []):
+						var eid: String = String(e.get("id", ""))
+						if eid != "" and tpl_icon_ids.has(eid):
+							hit = String(tpl_icon_ids[eid])
+							break
+				if hit != "":
+					c["template_id"] = hit
+					rebinds += 1
+	return rebinds
+
+
 ## 同步模板内容到所有使用该模板的组件（保留各实例的位置/缩放/跳转/悬停注释）
 func _on_template_sync() -> void:
+	_rebind_legacy_templates()  # 同步前先把可识别的旧实例回绑
 	var tpl := _template_by_id(_editing_template_id)
 	if tpl.is_empty():
 		return
@@ -2946,6 +2992,7 @@ func _on_comp_tpl_selected(idx: int, comp: Dictionary, tpl_ids: Array) -> void:
 
 ## 把绑定模板的内容应用到单个组件（就地替换数组元素）
 func _on_sync_from_template(comp: Dictionary) -> void:
+	_rebind_legacy_templates()
 	var tid: Variant = comp.get("template_id")
 	if tid == null or String(tid) == "":
 		_set_status("该组件未绑定模板：先在上方下拉选择模板")
