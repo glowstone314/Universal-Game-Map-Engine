@@ -884,7 +884,7 @@ func _build_right_panel() -> void:
 	_inspector_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_inspector_box.add_theme_constant_override("separation", 6)
 	right_scroll.add_child(_inspector_box)
-	ui_layer.add_child(right)
+	_ui_root.add_child(right)
 	_right_panel = right
 
 
@@ -905,7 +905,7 @@ func _build_statusbar() -> void:
 	_status_label.text = "M3：多维度/多地图 + 跳转组件（切回主菜单时自动保存）"
 	_status_label.modulate = Color(1.0, 1.0, 1.0, 0.85)
 	bottom.add_child(_status_label)
-	ui_layer.add_child(bottom)
+	_ui_root.add_child(bottom)
 
 
 func _hint_label(text: String) -> Label:

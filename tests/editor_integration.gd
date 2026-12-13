@@ -352,6 +352,14 @@ func _run() -> void:
 	editor._apply_font_scale(1.0)
 	await get_tree().process_frame
 	_check(editor._ui_theme.default_font_size == 16, "恢复默认缩放 1.0")
+	# 回归：重建后 ui_layer 下不允许残留孤儿面板（曾因右面板/状态栏挂在
+	# ui_layer 而非 UIRoot，缩放重建后旧检查器沉底成为新检查器的背景）
+	var orphans := 0
+	for c in editor.ui_layer.get_children():
+		if c != editor._ui_root:
+			orphans += 1
+	_check(orphans == 0 and editor.ui_layer.get_child_count() == 1,
+		"字体缩放重建后无孤儿面板残留（右面板/状态栏归属 UIRoot）")
 
 	# 16. 悬停放大 + 注释卡片
 	editor.hover_pick_enabled = false  # 关闭自动悬停，手动驱动
