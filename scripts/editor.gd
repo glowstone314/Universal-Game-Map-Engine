@@ -453,7 +453,8 @@ func _rebuild_tip_card() -> void:
 	if _hovered_comp == null or not is_instance_valid(_hovered_comp):
 		_tip_card.visible = false
 		return
-	var tip: Dictionary = _hovered_comp.comp_data.get("tooltip", {})
+	var tip_v: Variant = _hovered_comp.comp_data.get("tooltip")
+	var tip: Dictionary = tip_v if tip_v is Dictionary else {}  # tooltip 移除后存 null，get 不会走默认值
 	var els: Array = _tip_elements(tip)
 	var align_mode := BoxContainer.ALIGNMENT_BEGIN
 	match String(tip.get("align", "left")):

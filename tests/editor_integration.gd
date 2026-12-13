@@ -551,6 +551,12 @@ func _run() -> void:
 	editor._hovered_comp = null
 	editor._rebuild_tip_card()
 	_check(not editor._tip_card.visible, "卡片隐藏")
+	# tooltip 被移除（存 null）时悬停不报错、不显示卡片
+	editor._hovered_comp = hover_comp21
+	hover_comp21.comp_data["tooltip"] = null
+	editor._rebuild_tip_card()
+	_check(not editor._tip_card.visible, "无注释元素（tooltip 为 null）时悬停不报错且不显示卡片")
+	editor._hovered_comp = null
 	editor.hover_pick_enabled = true
 
 	# 22. 组件文本：位置/大小/颜色自定义（非悬停）
