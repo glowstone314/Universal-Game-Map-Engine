@@ -116,7 +116,11 @@ func delete_project(project_id: String) -> bool:
 
 
 func load_project(project_id: String) -> Dictionary:
-	return _read_json("%s/project.json" % project_dir(project_id))
+	var data: Dictionary = _read_json("%s/project.json" % project_dir(project_id))
+	# 静默数据规范化：清理历史遗留的重复资产（引用改写 + 删除重复文件）
+	if not data.is_empty() and dedupe_assets(project_id, data):
+		save_project(project_id, data)
+	return data
 
 
 func save_project(project_id: String, data: Dictionary) -> bool:
@@ -249,13 +253,102 @@ func load_texture_from_project(project_id: String, rel_path: String) -> Texture2
 
 ## 把外部图片复制进项目 assets，返回相对路径；失败返回空串
 func import_image(project_id: String, src_abs_path: String) -> String:
+	# 按内容哈希去重：同一张图重复导入时复用已有资产，不产生重复文件
+	var src_hash := FileAccess.get_sha256(src_abs_path)
+	if src_hash != "":
+		var existing: String = _asset_hash_map(project_id).get(src_hash, "")
+		if existing != "":
+			return existing
 	var ext := src_abs_path.get_extension().to_lower()
 	var dest_rel := "assets/img_%s.%s" % [gen_id("f"), ext]
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(assets_dir(project_id)))
 	var dest_abs := ProjectSettings.globalize_path("%s/%s" % [project_dir(project_id), dest_rel])
 	if DirAccess.copy_absolute(src_abs_path, dest_abs) == OK:
+		if src_hash != "":
+			_asset_hash_map(project_id)[src_hash] = dest_rel
 		return dest_rel
 	return ""
+
+
+## 资产去重：按内容哈希找出重复图片，引用改指向保留文件后删除重复文件
+## 返回 true 表示数据有变更（调用方负责保存）
+func dedupe_assets(project_id: String, data: Dictionary) -> bool:
+	var groups := {}  # sha256 -> [rel_path, ...]
+	var dir := DirAccess.open(assets_dir(project_id))
+	if dir != null:
+		dir.list_dir_begin()
+		var f := dir.get_next()
+		while f != "":
+			if not dir.current_is_dir():
+				var abs_path := ProjectSettings.globalize_path("%s/%s" % [assets_dir(project_id), f])
+				var h := FileAccess.get_sha256(abs_path)
+				if h != "":
+					if not groups.has(h):
+						groups[h] = []
+					groups[h].append("assets/%s" % f)
+			f = dir.get_next()
+	var rewrite := {}  # 重复 rel -> 保留 rel（按文件名排序取第一个）
+	for h: String in groups:
+		var rels: Array = groups[h]
+		if rels.size() < 2:
+			continue
+		rels.sort()
+		var keep: String = rels[0]
+		for i in range(1, rels.size()):
+			rewrite[rels[i]] = keep
+	if rewrite.is_empty():
+		_invalidate_asset_cache(project_id)
+		return false
+	_rewrite_asset_refs(data, rewrite)
+	for old_rel: String in rewrite:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path("%s/%s" % [project_dir(project_id), old_rel]))
+	_invalidate_asset_cache(project_id)
+	return true
+
+
+## 递归改写数据中的资产路径引用（icons/tooltip 的 path、背景图等）
+func _rewrite_asset_refs(node: Variant, rewrite: Dictionary) -> bool:
+	var changed := false
+	if node is Dictionary:
+		for key: String in (node as Dictionary).keys():
+			var v: Variant = (node as Dictionary)[key]
+			if (key == "path" or key == "background_image" or key == "image") \
+					and v is String and rewrite.has(v):
+				(node as Dictionary)[key] = rewrite[v]
+				changed = true
+			elif _rewrite_asset_refs(v, rewrite):
+				changed = true
+	elif node is Array:
+		for v: Variant in (node as Array):
+			if _rewrite_asset_refs(v, rewrite):
+				changed = true
+	return changed
+
+
+## 项目资产哈希索引（会话内缓存）：sha256 -> 相对路径
+var _asset_hash_cache := {}
+
+func _asset_hash_map(project_id: String) -> Dictionary:
+	if _asset_hash_cache.has(project_id):
+		return _asset_hash_cache[project_id]
+	var map := {}
+	var dir := DirAccess.open(assets_dir(project_id))
+	if dir != null:
+		dir.list_dir_begin()
+		var f := dir.get_next()
+		while f != "":
+			if not dir.current_is_dir():
+				var h := FileAccess.get_sha256(
+					ProjectSettings.globalize_path("%s/%s" % [assets_dir(project_id), f]))
+				if h != "" and not map.has(h):
+					map[h] = "assets/%s" % f
+			f = dir.get_next()
+	_asset_hash_cache[project_id] = map
+	return map
+
+
+func _invalidate_asset_cache(project_id: String) -> void:
+	_asset_hash_cache.erase(project_id)
 
 
 # ---------- 私有 ----------

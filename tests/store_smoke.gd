@@ -95,6 +95,37 @@ func _run() -> void:
 		else:
 			_ok("模板实例化正确（新 id / 新位置 / 无 name）")
 
+	# 6. 资产去重：导入复用 + 存量重复清理（引用改写 + 删除重复文件）
+	var img := Image.create(8, 8, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.5, 0.6, 0.7))
+	var src_path := ProjectSettings.globalize_path("user://smoke_src.png")
+	img.save_png(src_path)
+	var rel1: String = store.import_image(pid, src_path)
+	var rel2: String = store.import_image(pid, src_path)
+	if rel1 == "" or rel1 != rel2:
+		_fail("同图重复导入未复用资产（%s vs %s）" % [rel1, rel2])
+	else:
+		_ok("同图重复导入复用同一资产文件")
+	# 手工造一个内容相同的重复文件（名字字典序更小 → 去重时保留它），
+	# 让项目引用 rel1（将被删除）→ 加载时应改写引用到保留文件
+	var assets_abs: String = ProjectSettings.globalize_path(store.assets_dir(pid))
+	DirAccess.copy_absolute(
+		ProjectSettings.globalize_path("%s/%s" % [store.project_dir(pid), rel1]),
+		assets_abs + "/aaa_dup.png")
+	var ic: Dictionary = store.new_icon_item(rel1)
+	(data["dimensions"][0]["maps"][0]["components"][0]["icons"] as Array).append(ic)
+	if not store.save_project(pid, data):
+		_fail("保存引用重复资产的存档失败")
+	var data3: Dictionary = store.load_project(pid)  # 加载时自动去重
+	var icon_path: String = String(((((data3["dimensions"] as Array)[0] as Dictionary)["maps"][0]["components"][0]["icons"] as Array)[0] as Dictionary)["path"])
+	var dup_gone: bool = not FileAccess.file_exists(
+		ProjectSettings.globalize_path("%s/%s" % [store.project_dir(pid), rel1]))
+	var keep_alive: bool = FileAccess.file_exists(assets_abs + "/aaa_dup.png")
+	if icon_path == "assets/aaa_dup.png" and dup_gone and keep_alive:
+		_ok("存量重复清理：引用改写到保留文件 + 重复文件删除")
+	else:
+		_fail("去重失败 icon_path=%s dup_gone=%s keep_alive=%s" % [icon_path, dup_gone, keep_alive])
+
 	# 6. 删除（移入回收站）
 	if not store.delete_project(pid):
 		_fail("delete_project 失败")
