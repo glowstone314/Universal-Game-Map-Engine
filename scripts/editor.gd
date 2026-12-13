@@ -580,6 +580,7 @@ func _rebuild_tip_card() -> void:
 	_tip_card.visible = has_content
 	if has_content:
 		_apply_tip_card_style(_hovered_comp.comp_data)
+		_tip_card.reset_size()  # Control 不会随内容自动收缩，重建后强制按新内容尺寸重置
 
 
 func _new_tip_row() -> HBoxContainer:

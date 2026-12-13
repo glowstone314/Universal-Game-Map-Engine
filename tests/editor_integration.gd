@@ -594,6 +594,10 @@ func _run() -> void:
 	_check(not editor.selected_node.comp_data.has("separators"), "组件不再携带分隔线数据")
 
 	# 24. 左右面板宽度拖拽（走真实 gui_input 事件路径；宽度变化 = 鼠标位移，保留抓取点偏移）
+	editor._panel_left_width = 230.0
+	editor._panel_right_width = 300.0
+	editor._left_panel.offset_right = 230.0
+	editor._right_panel.offset_left = -300.0
 	var lw_before: float = editor._panel_left_width
 	var press24 := InputEventMouseButton.new()
 	press24.button_index = MOUSE_BUTTON_LEFT
@@ -644,6 +648,27 @@ func _run() -> void:
 	Store.set_editor_setting("ui_left_width", 230.0)
 	Store.set_editor_setting("ui_right_width", rw_before)
 	editor._rebuild_ui()
+
+	# 25. 悬停卡片按内容自动调整大小（Control 不会自动收缩，重建须强制 reset_size）
+	editor.hover_pick_enabled = false
+	editor._select_by_id(comp2_id)
+	var hover_comp25: ComponentNode = editor.selected_node
+	editor._on_tip_add_clicked("text", hover_comp25.comp_data)  # 21 节回归用例把 tooltip 置 null，先重建
+	var els25: Array = (hover_comp25.comp_data["tooltip"] as Dictionary)["elements"]
+	var long_text := "这是一条非常非常非常长的注释内容用来撑宽悬浮卡片以测试自动尺寸行为"
+	(els25[0] as Dictionary)["content"] = long_text
+	editor._hovered_comp = hover_comp25
+	editor._rebuild_tip_card()
+	var wide_w: float = editor._tip_card.size.x
+	_check(wide_w > 300.0, "长文本时卡片变宽（宽 %f）" % wide_w)
+	(els25[0] as Dictionary)["content"] = "短"
+	editor._rebuild_tip_card()
+	var small_w: float = editor._tip_card.size.x
+	_check(small_w < wide_w, "改短文本后卡片自动收缩（%f < %f）" % [small_w, wide_w])
+	editor._hovered_comp = null
+	editor._rebuild_tip_card()
+	_check(not editor._tip_card.visible, "移开后卡片隐藏")
+	editor.hover_pick_enabled = true
 
 	# 清理
 	store.delete_project(pid)
