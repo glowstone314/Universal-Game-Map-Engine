@@ -1347,10 +1347,9 @@ func _on_template_sync() -> void:
 				var new_c: Dictionary = tpl.duplicate(true)
 				new_c["id"] = String(c["id"])
 				new_c["template_id"] = _editing_template_id
-				new_c["position"] = c.get("position", [0.0, 0.0])
-				new_c["scale"] = c.get("scale", 1.0)
-				new_c["jump"] = c.get("jump")
-				new_c["tooltip"] = c.get("tooltip")
+				new_c["position"] = c.get("position", [0.0, 0.0])  # 位置实例私有
+				new_c["jump"] = c.get("jump")  # 跳转目标实例私有
+				# 缩放/悬停注释/文本/图标等内容全部跟随模板
 				comps[i] = new_c
 				count += 1
 	_commit_mutation()
@@ -1428,10 +1427,10 @@ func _build_template_editor() -> void:
 	_section_header_into(_inspector_box, "同步")
 	var sync_btn := Button.new()
 	sync_btn.text = "同步到所有组件"
-	sync_btn.tooltip_text = "把当前模板内容应用到所有使用该模板的组件（保留各实例的位置/缩放/跳转/注释）"
+	sync_btn.tooltip_text = "把当前模板内容应用到所有使用该模板的组件（保留各实例的位置与跳转；缩放/悬停注释/内容跟随模板）"
 	sync_btn.pressed.connect(_on_template_sync)
 	_inspector_box.add_child(sync_btn)
-	_inspector_box.add_child(_hint_label("位置/缩放/跳转/悬停注释为各实例私有，同步时保留"))
+	_inspector_box.add_child(_hint_label("位置与跳转为各实例私有，同步时保留；缩放/悬停注释/内容跟随模板"))
 	var exit_btn := Button.new()
 	exit_btn.text = "退出模板编辑"
 	exit_btn.pressed.connect(_on_exit_template_edit)
@@ -2681,7 +2680,7 @@ func _build_component_inspector() -> void:
 	_inspector_box.add_child(tpl_opt)
 	var sync_one_btn := Button.new()
 	sync_one_btn.text = "从此模板同步内容"
-	sync_one_btn.tooltip_text = "立即把绑定模板的内容应用到该组件（保留位置/缩放/跳转/注释）"
+	sync_one_btn.tooltip_text = "立即把绑定模板的内容应用到该组件（保留位置与跳转；缩放/悬停注释/内容跟随模板）"
 	sync_one_btn.pressed.connect(_on_sync_from_template.bind(comp))
 	_inspector_box.add_child(sync_one_btn)
 
@@ -2959,10 +2958,9 @@ func _on_sync_from_template(comp: Dictionary) -> void:
 	var new_c: Dictionary = tpl.duplicate(true)
 	new_c["id"] = String(comp["id"])
 	new_c["template_id"] = String(tid)
-	new_c["position"] = comp.get("position", [0.0, 0.0])
-	new_c["scale"] = comp.get("scale", 1.0)
-	new_c["jump"] = comp.get("jump")
-	new_c["tooltip"] = comp.get("tooltip")
+	new_c["position"] = comp.get("position", [0.0, 0.0])  # 位置实例私有
+	new_c["jump"] = comp.get("jump")  # 跳转目标实例私有
+	# 缩放/悬停注释/文本/图标等内容全部跟随模板
 	if not _replace_comp_dict(comp, new_c):
 		_commit_mutation()
 		_set_status("同步失败：组件数据引用失效")

@@ -759,8 +759,14 @@ func _run() -> void:
 		"实例文本已同步为模板内容")
 	_check((inst1_after["texts"] as Array).size() == n_texts + 1, "实例文本数量同步")
 	_check(absf(float((inst1_after["position"] as Array)[0]) - 80.0) < 0.001, "实例位置保留")
-	_check(((inst1_after["tooltip"] as Dictionary)["elements"] as Array).size() == 2,
-		"实例悬停注释保留（未被模板覆盖）")
+	# 悬停注释跟随模板：模板 tooltip 继承自 comp2（1 条 "短"），实例原 2 条被覆盖
+	var tip_after: Dictionary = inst1_after["tooltip"]
+	_check((tip_after["elements"] as Array).size() == 1
+		and String(((tip_after["elements"] as Array)[0] as Dictionary)["content"]) == "短",
+		"实例悬停注释同步为模板内容")
+	# 缩放跟随模板
+	_check(absf(float(inst1_after.get("scale", 1.0)) - float((editor._template_by_id(tpl_id) as Dictionary).get("scale", 1.0))) < 0.001,
+		"实例缩放同步为模板缩放")
 	# 退出模板编辑（画布选择会退出）
 	editor._select_by_id(comp2_id)
 	_check(editor._editing_template_id == "", "选择组件退出模板编辑模式")
