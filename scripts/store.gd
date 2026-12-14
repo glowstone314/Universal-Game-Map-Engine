@@ -165,6 +165,7 @@ func new_tip_element(kind: String) -> Dictionary:
 		"text":
 			var t := new_text_item("注释文本")
 			t["type"] = "text"
+			t["color"] = "#000000"  # 注释卡片白底，文字默认黑色
 			return t
 		"icon":
 			var i := new_icon_item("")
@@ -178,7 +179,7 @@ func new_tip_element(kind: String) -> Dictionary:
 				"type": "separator",
 				"length": 120.0,
 				"width": 2.0,
-				"color": "#ffffff",
+				"color": "#000000",  # 白底卡片上默认黑线
 			}
 	return {}
 

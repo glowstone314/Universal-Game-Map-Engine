@@ -819,6 +819,33 @@ func _run() -> void:
 	_check(String(((c29b["texts"] as Array)[0] as Dictionary)["content"]) == "指纹同步文本",
 		"旧实例在批量同步中被自动识别并覆盖")
 
+	# 30. 注释默认样式：白底黑字，分隔线默认黑色且颜色可自定义
+	editor._place_component_from_pending(Vector2(260.0, 60.0))  # 全新组件
+	var c30: Dictionary = editor.selected_node.comp_data
+	editor._on_tip_add_clicked("text", c30)
+	editor._on_tip_add_clicked("separator", c30)
+	var els30: Array = (c30["tooltip"] as Dictionary)["elements"]
+	var t30: Dictionary = els30[0]
+	var sep30: Dictionary = els30[1]
+	_check(String(t30["color"]) == "#000000", "注释文本默认黑色")
+	_check(String(sep30["color"]) == "#000000", "注释分隔线默认黑色")
+	editor._on_tip_sep_color_changed(Color(0.0, 0.5, 1.0), els30, 1)
+	_check(String(sep30["color"]) == Color(0.0, 0.5, 1.0).to_html(false), "分隔线颜色自定义写入数据")
+	# 未设置背景色时卡片默认白底
+	editor.hover_pick_enabled = false
+	editor._hovered_comp = editor.selected_node
+	editor._rebuild_tip_card()
+	var sb30 := editor._tip_card.get_theme_stylebox("panel") as StyleBoxFlat
+	_check(sb30 != null and sb30.bg_color.r > 0.95 and sb30.bg_color.g > 0.95 and sb30.bg_color.b > 0.95,
+		"未设置背景色时卡片默认白底")
+	# 白底上文本渲染为黑色
+	var lbl30: Label = (editor._tip_box.get_child(0) as HBoxContainer).get_child(0)
+	_check(lbl30 is Label and lbl30.get_theme_color("font_color").is_equal_approx(Color(0.0, 0.0, 0.0)),
+		"卡片文本默认黑色渲染")
+	editor._hovered_comp = null
+	editor._rebuild_tip_card()
+	editor.hover_pick_enabled = true
+
 	# 清理
 	store.delete_project(pid)
 	if failures == 0:

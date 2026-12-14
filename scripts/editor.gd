@@ -520,7 +520,7 @@ func _build_tip_card() -> void:
 	_tip_card.visible = false
 	_tip_card.z_index = 50
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.07, 0.07, 0.11, 0.96)
+	sb.bg_color = Color(1.0, 1.0, 1.0, 0.96)  # 默认白底黑字
 	sb.set_corner_radius_all(6)
 	sb.content_margin_left = 12.0
 	sb.content_margin_right = 12.0
@@ -563,7 +563,7 @@ func _rebuild_tip_card() -> void:
 				var lbl := Label.new()
 				lbl.text = String(e.get("content", ""))
 				lbl.add_theme_font_size_override("font_size", int(round(float(e.get("font_size", 16)) * ui_font_scale)))
-				lbl.add_theme_color_override("font_color", Color(String(e.get("color", "#ffffff"))))
+				lbl.add_theme_color_override("font_color", Color(String(e.get("color", "#000000"))))
 				row.add_child(lbl)
 			"icon":
 				has_content = true
@@ -584,7 +584,7 @@ func _rebuild_tip_card() -> void:
 				var sep_row := HBoxContainer.new()
 				sep_row.alignment = align_mode
 				var sep := ColorRect.new()
-				sep.color = Color(String(e.get("color", "#ffffff")))
+				sep.color = Color(String(e.get("color", "#000000")))
 				sep.custom_minimum_size = Vector2(maxf(float(e.get("length", 120.0)), 60.0), maxf(float(e.get("width", 2.0)), 1.0))
 				sep_row.add_child(sep)
 				_tip_box.add_child(sep_row)
@@ -2755,7 +2755,7 @@ func _build_tooltip_editor(comp: Dictionary) -> void:
 	style_row.add_theme_constant_override("separation", 8)
 	var bg_btn := ColorPickerButton.new()
 	var bg_stored := String(t.get("background_color", ""))
-	bg_btn.color = Color(bg_stored) if bg_stored != "" else Color(0.07, 0.07, 0.11, 0.96)
+	bg_btn.color = Color(bg_stored) if bg_stored != "" else Color(1.0, 1.0, 1.0, 0.96)
 	bg_btn.custom_minimum_size = Vector2(48, 28)
 	bg_btn.tooltip_text = "背景颜色"
 	bg_btn.color_changed.connect(_on_tip_bg_color_changed.bind(comp))
@@ -2877,6 +2877,12 @@ func _tip_element_row(els: Array, index: int) -> Control:
 			w_spin.tooltip_text = "粗细"
 			w_spin.value_changed.connect(_on_tip_sep_changed.bind("width", els, index))
 			row.add_child(w_spin)
+			var sep_color_btn := ColorPickerButton.new()
+			sep_color_btn.color = Color(String(item.get("color", "#000000")))
+			sep_color_btn.custom_minimum_size = Vector2(36, 24)
+			sep_color_btn.tooltip_text = "分隔线颜色"
+			sep_color_btn.color_changed.connect(_on_tip_sep_color_changed.bind(els, index))
+			row.add_child(sep_color_btn)
 	var up_btn := _mini_btn("↑", "上移")
 	up_btn.pressed.connect(_tip_move.bind(els, index, -1))
 	row.add_child(up_btn)
@@ -2902,6 +2908,11 @@ func _on_tip_align_selected(idx: int, comp: Dictionary) -> void:
 
 func _on_tip_sep_changed(value: float, field: String, els: Array, index: int) -> void:
 	els[index][field] = value
+	_refresh_hover_card()
+
+
+func _on_tip_sep_color_changed(color: Color, els: Array, index: int) -> void:
+	els[index]["color"] = color.to_html(false)
 	_refresh_hover_card()
 
 
@@ -2955,7 +2966,7 @@ func _apply_tip_card_style(comp: Dictionary) -> void:
 		return
 	var tip: Variant = comp.get("tooltip")
 	var c := String((tip as Dictionary).get("background_color", "")) if tip != null else ""
-	sb.bg_color = Color(c) if c != "" else Color(0.07, 0.07, 0.11, 0.96)
+	sb.bg_color = Color(c) if c != "" else Color(1.0, 1.0, 1.0, 0.96)
 
 
 func _ensure_tooltip(comp: Dictionary) -> Dictionary:
