@@ -3135,8 +3135,11 @@ func _build_region_inspector() -> void:
 
 
 ## 组件文本行：内容 + 位置 X/Y + 字号 + 颜色（位置/字号/颜色实时生效，不进历史）
+## 组件文本行：两行布局——内容/位置/字号/颜色 + 描边/阴影（实时生效，不进历史）
 func _text_row(items: Array, index: int) -> Control:
 	var item: Dictionary = items[index]
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 2)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 4)
 	var edit := LineEdit.new()
@@ -3169,30 +3172,120 @@ func _text_row(items: Array, index: int) -> Control:
 	color_btn.color_changed.connect(_on_text_color_changed.bind(items, index))
 	row.add_child(color_btn)
 	row.add_child(_del_button(_on_del_text.bind(items, index)))
-	return row
+	box.add_child(row)
+
+	# 第二行：描边（开关/颜色/粗细） + 阴影（开关/颜色/偏移）
+	var style_row := HBoxContainer.new()
+	style_row.add_theme_constant_override("separation", 4)
+	var outline_check := CheckBox.new()
+	outline_check.text = "描边"
+	outline_check.button_pressed = bool(item.get("outline_enabled", true))
+	outline_check.toggled.connect(_on_text_outline_toggled.bind(items, index))
+	style_row.add_child(outline_check)
+	var outline_color := ColorPickerButton.new()
+	outline_color.color = Color(String(item.get("outline_color", "#000000d9")))
+	outline_color.custom_minimum_size = Vector2(36, 24)
+	outline_color.tooltip_text = "描边颜色"
+	outline_color.color_changed.connect(_on_text_outline_color_changed.bind(items, index))
+	style_row.add_child(outline_color)
+	var outline_spin := SpinBox.new()
+	outline_spin.min_value = 0.0
+	outline_spin.max_value = 32.0
+	outline_spin.value = float(item.get("outline_size", 4))
+	outline_spin.custom_minimum_size = Vector2(48, 0)
+	outline_spin.tooltip_text = "描边粗细"
+	outline_spin.value_changed.connect(_on_text_outline_size_changed.bind(items, index))
+	style_row.add_child(outline_spin)
+	var shadow_check := CheckBox.new()
+	shadow_check.text = "阴影"
+	shadow_check.button_pressed = bool(item.get("shadow_enabled", false))
+	shadow_check.toggled.connect(_on_text_shadow_toggled.bind(items, index))
+	style_row.add_child(shadow_check)
+	var shadow_color := ColorPickerButton.new()
+	shadow_color.color = Color(String(item.get("shadow_color", "#00000080")))
+	shadow_color.custom_minimum_size = Vector2(36, 24)
+	shadow_color.tooltip_text = "阴影颜色"
+	shadow_color.color_changed.connect(_on_text_shadow_color_changed.bind(items, index))
+	style_row.add_child(shadow_color)
+	for axis in 2:
+		var soff_spin := SpinBox.new()
+		soff_spin.min_value = -50.0
+		soff_spin.max_value = 50.0
+		var soff: Array = item.get("shadow_offset", [2.0, 2.0])
+		soff_spin.value = float(soff[axis])
+		soff_spin.custom_minimum_size = Vector2(48, 0)
+		soff_spin.tooltip_text = "阴影偏移 X" if axis == 0 else "阴影偏移 Y"
+		soff_spin.value_changed.connect(_on_text_shadow_offset_changed.bind(axis, items, index))
+		style_row.add_child(soff_spin)
+	box.add_child(style_row)
+	return box
 
 
 func _on_text_offset_changed(value: float, axis: int, items: Array, index: int) -> void:
 	var off: Array = items[index].get("offset", [0.0, 24.0])
 	off[axis] = value
 	items[index]["offset"] = off
-	if selected_node != null and is_instance_valid(selected_node):
-		selected_node.refresh_visual()
+	_refresh_text_visual()
 
 
 func _on_text_size_changed(value: float, items: Array, index: int) -> void:
 	items[index]["font_size"] = int(value)
-	if selected_node != null and is_instance_valid(selected_node):
-		selected_node.refresh_visual()
-
+	_refresh_text_visual()
 
 func _on_text_color_changed(color: Color, items: Array, index: int) -> void:
 	items[index]["color"] = color.to_html(false)
+	_refresh_text_visual()
+
+
+func _refresh_text_visual() -> void:
 	if selected_node != null and is_instance_valid(selected_node):
 		selected_node.refresh_visual()
+
+
+func _on_text_outline_toggled(on: bool, items: Array, index: int) -> void:
+	items[index]["outline_enabled"] = on
+	_refresh_text_visual()
+
+
+func _on_text_outline_color_changed(color: Color, items: Array, index: int) -> void:
+	items[index]["outline_color"] = color.to_html(true)  # 8 位含 alpha（描边/阴影常带透明度）
+	_refresh_text_visual()
+
+
+func _on_text_outline_size_changed(value: float, items: Array, index: int) -> void:
+	items[index]["outline_size"] = int(value)
+	_refresh_text_visual()
+
+
+func _on_text_shadow_toggled(on: bool, items: Array, index: int) -> void:
+	items[index]["shadow_enabled"] = on
+	_refresh_text_visual()
+
+
+func _on_text_shadow_color_changed(color: Color, items: Array, index: int) -> void:
+	items[index]["shadow_color"] = color.to_html(true)
+	_refresh_text_visual()
+
+
+func _on_text_shadow_offset_changed(value: float, axis: int, items: Array, index: int) -> void:
+	var soff: Array = items[index].get("shadow_offset", [2.0, 2.0])
+	soff[axis] = value
+	items[index]["shadow_offset"] = soff
+	_refresh_text_visual()
+## 图标行：第一个图标为主图标（锚点），之后为副图标。
+## 主图标可旋转；副图标可自定义偏移/旋转/是否随主图标旋转。注释图标保持单行
 func _icon_row(items: Array, index: int, for_tip := false) -> Control:
-	var row := HBoxContainer.new()
 	var item: Dictionary = items[index]
+	var is_main := index == 0
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 2)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 4)
+	var tag := Label.new()
+	tag.text = "主" if is_main else "副"
+	tag.custom_minimum_size = Vector2(24, 0)
+	tag.tooltip_text = "主图标：图标组锚点，可旋转" if is_main else "副图标：偏移相对主图标；可旋转；可跟随主图标旋转"
+	row.add_child(tag)
 	var path_label := Label.new()
 	var file_name := String(item.get("path", "")).get_file()
 	path_label.text = file_name if file_name != "" else "（未设置）"
@@ -3200,13 +3293,12 @@ func _icon_row(items: Array, index: int, for_tip := false) -> Control:
 	path_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	row.add_child(path_label)
 	if not for_tip:
-		# 组件图标可缩放（实时生效）
 		var scale_spin := SpinBox.new()
 		scale_spin.min_value = 0.05
 		scale_spin.max_value = 8.0
 		scale_spin.step = 0.05
 		scale_spin.value = float(item.get("scale", 1.0))
-		scale_spin.custom_minimum_size = Vector2(64, 0)
+		scale_spin.custom_minimum_size = Vector2(60, 0)
 		scale_spin.tooltip_text = "图标缩放"
 		scale_spin.value_changed.connect(_on_icon_scale_changed.bind(items, index))
 		row.add_child(scale_spin)
@@ -3218,13 +3310,68 @@ func _icon_row(items: Array, index: int, for_tip := false) -> Control:
 		change_btn.pressed.connect(_on_change_icon.bind(items, index))
 	row.add_child(change_btn)
 	row.add_child(_del_button(_on_del_icon.bind(items, index)))
-	return row
+	box.add_child(row)
+
+	if for_tip:
+		return box
+
+	# 属性行：旋转；副图标另有偏移 XY 与跟随开关
+	var prop_row := HBoxContainer.new()
+	prop_row.add_theme_constant_override("separation", 4)
+	var rot_spin := SpinBox.new()
+	rot_spin.min_value = -180.0
+	rot_spin.max_value = 180.0
+	rot_spin.step = 1.0
+	rot_spin.value = float(item.get("rotation", 0.0))
+	rot_spin.custom_minimum_size = Vector2(64, 0)
+	rot_spin.tooltip_text = "旋转（度）"
+	rot_spin.value_changed.connect(_on_icon_rotation_changed.bind(items, index))
+	prop_row.add_child(rot_spin)
+	if not is_main:
+		for axis in 2:
+			var off_spin := SpinBox.new()
+			off_spin.min_value = -2000.0
+			off_spin.max_value = 2000.0
+			var off: Array = item.get("offset", [0.0, 0.0])
+			off_spin.value = float(off[axis])
+			off_spin.custom_minimum_size = Vector2(60, 0)
+			off_spin.tooltip_text = "偏移 X（相对主图标）" if axis == 0 else "偏移 Y（相对主图标）"
+			off_spin.value_changed.connect(_on_icon_offset_changed.bind(axis, items, index))
+			prop_row.add_child(off_spin)
+		var follow_check := CheckBox.new()
+		follow_check.text = "随主图标旋转"
+		follow_check.button_pressed = bool(item.get("follow_rotation", true))
+		follow_check.toggled.connect(_on_icon_follow_toggled.bind(items, index))
+		prop_row.add_child(follow_check)
+	box.add_child(prop_row)
+	return box
 
 
 func _on_icon_scale_changed(value: float, items: Array, index: int) -> void:
 	items[index]["scale"] = value
+	_refresh_icon_visual()
+
+
+func _refresh_icon_visual() -> void:
 	if selected_node != null and is_instance_valid(selected_node):
 		selected_node.refresh_visual()
+
+
+func _on_icon_rotation_changed(value: float, items: Array, index: int) -> void:
+	items[index]["rotation"] = value
+	_refresh_icon_visual()
+
+
+func _on_icon_offset_changed(value: float, axis: int, items: Array, index: int) -> void:
+	var off: Array = items[index].get("offset", [0.0, 0.0])
+	off[axis] = value
+	items[index]["offset"] = off
+	_refresh_icon_visual()
+
+
+func _on_icon_follow_toggled(on: bool, items: Array, index: int) -> void:
+	items[index]["follow_rotation"] = on
+	_refresh_icon_visual()
 
 
 

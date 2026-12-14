@@ -152,11 +152,25 @@ func new_text_item(content: String) -> Dictionary:
 		"offset": [0.0, 24.0],
 		"font_size": 16,
 		"color": "#ffffff",
+		"outline_enabled": true,       # 描边开关（默认开：浅色背景图上保证可读）
+		"outline_color": "#000000d9",  # 描边颜色
+		"outline_size": 4,             # 描边粗细
+		"shadow_enabled": false,       # 阴影开关（默认关）
+		"shadow_color": "#00000080",   # 阴影颜色
+		"shadow_offset": [2.0, 2.0],   # 阴影偏移
 	}
 
 
 func new_icon_item(path: String) -> Dictionary:
-	return {"id": gen_id("icon"), "path": path, "offset": [0.0, 0.0], "size": 32.0, "scale": 1.0}
+	return {
+		"id": gen_id("icon"),
+		"path": path,
+		"offset": [0.0, 0.0],
+		"size": 32.0,
+		"scale": 1.0,
+		"rotation": 0.0,          # 图标自身旋转（度）
+		"follow_rotation": true,  # 副图标：是否随主图标旋转（主图标忽略此字段）
+	}
 
 
 ## 注释元素构造（悬浮注释有序元素流：text / icon / newline / separator）

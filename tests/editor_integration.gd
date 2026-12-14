@@ -846,6 +846,65 @@ func _run() -> void:
 	editor._rebuild_tip_card()
 	editor.hover_pick_enabled = true
 
+	# 31. 文本描边/阴影 + 图标旋转 + 主/副图标跟随
+	editor._select_by_id(comp2_id)
+	var c31: Dictionary = editor.selected_node.comp_data
+	var t31: Dictionary = c31["texts"][0]
+	editor._on_text_outline_toggled(false, c31["texts"], 0)
+	_check(t31["outline_enabled"] == false, "描边可关闭")
+	editor._on_text_outline_toggled(true, c31["texts"], 0)
+	editor._on_text_outline_color_changed(Color(1.0, 1.0, 0.0), c31["texts"], 0)
+	editor._on_text_outline_size_changed(6.0, c31["texts"], 0)
+	_check(String(t31["outline_color"]) == Color(1.0, 1.0, 0.0).to_html(true)
+		and int(t31["outline_size"]) == 6, "描边颜色/粗细写入数据（8 位含 alpha）")
+	editor._on_text_shadow_toggled(true, c31["texts"], 0)
+	editor._on_text_shadow_color_changed(Color(0.0, 0.0, 0.0, 0.5), c31["texts"], 0)
+	editor._on_text_shadow_offset_changed(5.0, 0, c31["texts"], 0)
+	_check(t31["shadow_enabled"] == true and absf(float((t31["shadow_offset"] as Array)[0]) - 5.0) < 0.001,
+		"阴影开启/颜色/偏移写入数据")
+	# texts[0] 是第一个文本 → 重建后节点列表里第一个活 Label 即其对应节点
+	var lbl31: Label = null
+	for c in editor.selected_node.get_children():
+		if c is Label and not c.is_queued_for_deletion():
+			lbl31 = c
+			break
+	_check(lbl31 != null and lbl31.get_theme_constant("outline_size") == 6, "描边粗细应用到节点")
+	_check(lbl31 != null and lbl31.get_theme_color("font_shadow_color").a < 0.6, "阴影应用到节点")
+	# 图标：主图标旋转；副图标偏移相对主图标、可跟随旋转
+	var icons31: Array = c31["icons"]
+	if icons31.is_empty():
+		icons31.append(Store.new_icon_item(""))
+	icons31.append(Store.new_icon_item(""))
+	icons31[0]["offset"] = [0.0, 0.0]
+	icons31[1]["offset"] = [20.0, 0.0]
+	editor.selected_node.refresh_visual()
+	editor._on_icon_rotation_changed(90.0, icons31, 0)
+	var spr_main: Sprite2D = null
+	var spr_sub: Sprite2D = null
+	for c in editor.selected_node.get_children():
+		if c is Sprite2D and not c.is_queued_for_deletion():
+			if spr_main == null:
+				spr_main = c
+			elif spr_sub == null:
+				spr_sub = c
+	_check(spr_main != null and absf(spr_main.rotation_degrees - 90.0) < 0.001, "主图标旋转应用到节点")
+	_check(spr_sub != null and spr_sub.position.distance_to(Vector2(0.0, 20.0)) < 0.001,
+		"副图标偏移随主图标旋转（(20,0) 旋转 90° → (0,20)）")
+	_check(spr_sub != null and absf(spr_sub.rotation_degrees - 90.0) < 0.001, "副图标自身角度随主图标旋转")
+	editor._on_icon_follow_toggled(false, icons31, 1)
+	# refresh_visual 重建了节点，重新获取副图标节点
+	var spr_sub2: Sprite2D = null
+	var idx_spr := 0
+	for c in editor.selected_node.get_children():
+		if c is Sprite2D and not c.is_queued_for_deletion():
+			idx_spr += 1
+			if idx_spr == 2:
+				spr_sub2 = c
+	_check(spr_sub2 != null and spr_sub2.position.distance_to(Vector2(20.0, 0.0)) < 0.001,
+		"关闭跟随：副图标偏移不再随主图标旋转")
+	_check(spr_sub2 != null and absf(spr_sub2.rotation_degrees) < 0.001, "关闭跟随：副图标自身角度独立")
+	editor._on_icon_rotation_changed(0.0, icons31, 0)
+
 	# 清理
 	store.delete_project(pid)
 	if failures == 0:

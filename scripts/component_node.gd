@@ -44,8 +44,28 @@ func refresh_visual() -> void:
 func _rebuild_children() -> void:
 	for child in get_children():
 		child.queue_free()
-	for icon in comp_data.get("icons", []):
-		add_child(_make_icon(icon))
+	# 图标：第一个为主图标，之后为副图标。
+	# 副图标可自定义偏移/旋转，并可选择是否随主图标旋转（绕主图标中心转）
+	var main_rot := 0.0
+	var main_pos := Vector2.ZERO
+	var icons: Array = comp_data.get("icons", [])
+	for i in icons.size():
+		var item: Dictionary = icons[i]
+		var sprite := _make_icon(item)
+		var off := Geo.vec2(item.get("offset", [0.0, 0.0]))
+		var own_rot := float(item.get("rotation", 0.0))
+		if i == 0:
+			main_rot = own_rot
+			main_pos = off
+			sprite.position = off
+			sprite.rotation_degrees = own_rot
+		elif bool(item.get("follow_rotation", true)):
+			sprite.position = main_pos + off.rotated(deg_to_rad(main_rot))
+			sprite.rotation_degrees = own_rot + main_rot
+		else:
+			sprite.position = main_pos + off
+			sprite.rotation_degrees = own_rot
+		add_child(sprite)
 	for text in comp_data.get("texts", []):
 		add_child(_make_label(text))
 
@@ -55,13 +75,13 @@ func _make_icon(item: Dictionary) -> Sprite2D:
 	sprite.name = "Icon"
 	var tex := Store.load_texture_from_project(project_id, String(item.get("path", "")))
 	sprite.texture = tex
-	sprite.position = Geo.vec2(item.get("offset", [0.0, 0.0]))
 	if tex != null:
 		var want := float(item.get("size", 32.0))
 		var longest := maxf(float(tex.get_width()), float(tex.get_height()))
 		# 基础适配比例（长边压到 size）× 用户缩放
 		var base := want / longest if longest > 0.0 else 1.0
 		sprite.scale = Vector2.ONE * base * float(item.get("scale", 1.0))
+	# 位置与旋转由 _rebuild_children 统一处理（涉及主/副图标跟随逻辑）
 	return sprite
 
 
@@ -72,9 +92,18 @@ func _make_label(item: Dictionary) -> Label:
 	label.position = Geo.vec2(item.get("offset", [0.0, 24.0]))
 	label.add_theme_font_size_override("font_size", int(item.get("font_size", 16)))
 	label.add_theme_color_override("font_color", Color(String(item.get("color", "#ffffff"))))
-	# 深色描边保证在浅色背景图上也可读
-	label.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 0.85))
-	label.add_theme_constant_override("outline_size", 4)
+	# 描边：可开关/自定义颜色与粗细（默认开，深色描边保证在浅色背景图上可读）
+	if bool(item.get("outline_enabled", true)):
+		label.add_theme_color_override("font_outline_color",
+			Color(String(item.get("outline_color", "#000000d9"))))
+		label.add_theme_constant_override("outline_size", int(item.get("outline_size", 4)))
+	# 阴影：可开关/自定义颜色与偏移（默认关）
+	if bool(item.get("shadow_enabled", false)):
+		label.add_theme_color_override("font_shadow_color",
+			Color(String(item.get("shadow_color", "#00000080"))))
+		var soff := Geo.vec2(item.get("shadow_offset", [2.0, 2.0]))
+		label.add_theme_constant_override("shadow_offset_x", int(round(soff.x)))
+		label.add_theme_constant_override("shadow_offset_y", int(round(soff.y)))
 	return label
 
 
