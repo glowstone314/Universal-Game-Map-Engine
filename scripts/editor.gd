@@ -2099,15 +2099,19 @@ func _do_select(world_pos: Vector2) -> void:
 	if coord_handle >= 0:
 		_coord_drag_start(coord_handle)
 		return
-	_clear_selection()
-	# 1. 组件（跨全部地图，优先级最高）→ 选中并进入拖动
+	# 1. 组件（跨全部地图，优先级最高）→ 两段式交互：
+	#    第一次点击仅选中（本次按压禁用拖拽，防误拖）；
+	#    再次按住已选中的组件才进入拖动
 	var comp := _pick_component(world_pos)
+	var was_selected: bool = comp != null and selected_node == comp
+	_clear_selection()
 	if comp != null:
 		comp.selected = true
 		selected_node = comp
 		if comp.parent_map != null:
 			_focus_map(comp.parent_map.map_id())
-		_comp_drag_start(world_pos)
+		if was_selected:
+			_comp_drag_start(world_pos)
 		_rebuild_inspector()
 		return
 	# 2. 区域（跨全部地图，后画的在上层）

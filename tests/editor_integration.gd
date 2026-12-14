@@ -905,6 +905,22 @@ func _run() -> void:
 	_check(spr_sub2 != null and absf(spr_sub2.rotation_degrees) < 0.001, "关闭跟随：副图标自身角度独立")
 	editor._on_icon_rotation_changed(0.0, icons31, 0)
 
+	# 32. 点击选中组件时禁用拖拽（两段式：再按住已选中的组件才可拖动）
+	editor._select_by_id(comp2_id)
+	var n32: ComponentNode = editor.selected_node
+	var world32: Vector2 = n32.parent_map.to_global(Geo.vec2(n32.comp_data["position"]))
+	editor._do_select(world32)  # 第二次点击（此时已选中）→ 进入拖拽，先收尾归零
+	editor._comp_drag_end()
+	editor._clear_selection()
+	# 第一次点击：仅选中，不进入拖拽
+	editor._do_select(world32)
+	_check(editor.selected_node == n32 and not editor._dragging_comp,
+		"首次点击组件仅选中（拖拽禁用）")
+	# 再次按住已选中的组件 → 进入拖拽
+	editor._do_select(world32)
+	_check(editor._dragging_comp, "再次按住已选中组件进入拖拽")
+	editor._comp_drag_end()
+
 	# 清理
 	store.delete_project(pid)
 	if failures == 0:
