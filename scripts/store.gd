@@ -13,7 +13,7 @@ const FORMAT_VERSION := 1
 var current_project_id := ""
 
 ## 编辑器全局设置（跨项目共享）：界面字体缩放等
-var editor_settings: Dictionary = {"ui_font_scale": 1.0}
+var editor_settings: Dictionary = {"ui_font_scale": 1.0, "comp_scale_with_view": true}
 
 
 func _ready() -> void:

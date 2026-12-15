@@ -44,6 +44,7 @@ var _tip_icon_items: Array = []
 var _tip_icon_index := -1
 
 # 面板宽度拖拽
+var comp_scale_with_view := true  # 组件是否随视角缩放（全局设置）
 const PANEL_LEFT_MIN := 170.0
 const PANEL_LEFT_MAX := 500.0
 const PANEL_RIGHT_MIN := 200.0
@@ -169,6 +170,7 @@ func _ready() -> void:
 	_history = [project_data.duplicate(true)]
 	_history_index = 0
 	ui_font_scale = Store.get_ui_font_scale()
+	comp_scale_with_view = bool(Store.get_editor_setting("comp_scale_with_view", true))
 	_panel_left_width = clampf(float(Store.get_editor_setting("ui_left_width", 230.0)), PANEL_LEFT_MIN, PANEL_LEFT_MAX)
 	_panel_right_width = clampf(float(Store.get_editor_setting("ui_right_width", 300.0)), PANEL_RIGHT_MIN, PANEL_RIGHT_MAX)
 	_build_world()
@@ -273,6 +275,7 @@ func _refresh_all() -> void:
 		node.rebuild_reference_images()
 		for cn: ComponentNode in node.component_nodes:
 			cn.view_camera = camera  # 视图旋转补偿：组件保持屏幕竖直
+			cn.scale_with_view = comp_scale_with_view
 		map_nodes.append(node)
 
 	_apply_map_z()
@@ -363,8 +366,13 @@ func _build_dialogs() -> void:
 	_settings_value_label.custom_minimum_size = Vector2(64, 0)
 	scale_row.add_child(_settings_value_label)
 	settings_box.add_child(scale_row)
+	var scale_view_check := CheckBox.new()
+	scale_view_check.text = "组件随视角缩放（关闭后组件保持屏幕大小恒定）"
+	scale_view_check.button_pressed = comp_scale_with_view
+	scale_view_check.toggled.connect(_on_comp_scale_view_toggled)
+	settings_box.add_child(scale_view_check)
 	var note := Label.new()
-	note.text = "点「应用」后立即生效并保存（跨项目共享）"
+	note.text = "改动立即生效并保存（跨项目共享）；字体缩放需点「应用」"
 	note.modulate = Color(1, 1, 1, 0.6)
 	settings_box.add_child(note)
 	_settings_dialog.add_child(settings_box)
@@ -410,6 +418,16 @@ func _build_topbar() -> void:
 
 func _on_settings_slider_changed(value: float) -> void:
 	_settings_value_label.text = "%.2fx" % value
+
+
+## 组件随视角缩放开关：立即生效并持久化（跨项目共享）
+func _on_comp_scale_view_toggled(on: bool) -> void:
+	comp_scale_with_view = on
+	Store.set_editor_setting("comp_scale_with_view", on)
+	for map_node in map_nodes:
+		for cn in map_node.component_nodes:
+			cn.scale_with_view = on
+	_set_status("组件%s随视角缩放" % ("开始" if on else "停止"))
 
 
 func _on_settings_apply() -> void:

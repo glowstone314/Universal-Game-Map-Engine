@@ -921,6 +921,25 @@ func _run() -> void:
 	_check(editor._dragging_comp, "再次按住已选中组件进入拖拽")
 	editor._comp_drag_end()
 
+	# 33. 组件随视角缩放开关（关闭后按 1/zoom 补偿保持屏幕大小恒定）
+	editor._select_by_id(comp2_id)
+	var n33: ComponentNode = editor.selected_node
+	editor.camera.zoom = Vector2(2.0, 2.0)
+	editor._on_comp_scale_view_toggled(false)
+	_check(n33.scale_with_view == false, "关闭随视角缩放")
+	await get_tree().process_frame
+	await get_tree().process_frame  # process_frame 信号先于节点 _process 发出，需等两帧
+	var expect33: float = float(n33.comp_data.get("scale", 1.0)) / 2.0
+	_check(absf(n33.scale.x - expect33) < 0.01,
+		"关闭后组件 scale 按 1/zoom 补偿（%f ≈ %f）" % [n33.scale.x, expect33])
+	_check(bool(Store.get_editor_setting("comp_scale_with_view", true)) == false, "开关持久化到编辑器设置")
+	editor._on_comp_scale_view_toggled(true)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(absf(n33.scale.x - float(n33.comp_data.get("scale", 1.0))) < 0.01,
+		"开启后组件随视角缩放（scale 不补偿）")
+	editor.camera.zoom = Vector2.ONE
+
 	# 清理
 	store.delete_project(pid)
 	if failures == 0:
