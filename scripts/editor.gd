@@ -46,6 +46,7 @@ var _tip_icon_index := -1
 # 项目图标库：从文件导入的图标自动入库；添加图标时先从库选择
 var _icon_lib_dialog: AcceptDialog
 var _icon_lib_grid: GridContainer
+var _icon_lib_size := 64.0  # 缩略图显示尺寸（滑块可调）
 var _icon_lib_target := ""  # 添加目标："comp"（组件图标）/ "tip"（注释图标）/ "tpl"（模板图标）
 
 # 面板宽度拖拽
@@ -391,12 +392,26 @@ func _build_dialogs() -> void:
 	var lib_box := VBoxContainer.new()
 	lib_box.add_theme_constant_override("separation", 8)
 	lib_box.theme = _ui_theme
+	var size_row := HBoxContainer.new()
+	size_row.add_theme_constant_override("separation", 8)
+	var size_label := Label.new()
+	size_label.text = "图标大小"
+	size_row.add_child(size_label)
+	var size_slider := HSlider.new()
+	size_slider.min_value = 32.0
+	size_slider.max_value = 160.0
+	size_slider.step = 8.0
+	size_slider.value = _icon_lib_size
+	size_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	size_slider.custom_minimum_size = Vector2(220, 0)
+	size_slider.value_changed.connect(_on_icon_lib_size_changed)
+	size_row.add_child(size_slider)
+	lib_box.add_child(size_row)
 	var lib_scroll := ScrollContainer.new()
 	lib_scroll.custom_minimum_size = Vector2(420, 300)
 	lib_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	lib_box.add_child(lib_scroll)
 	_icon_lib_grid = GridContainer.new()
-	_icon_lib_grid.columns = 4
 	_icon_lib_grid.add_theme_constant_override("h_separation", 8)
 	_icon_lib_grid.add_theme_constant_override("v_separation", 8)
 	lib_scroll.add_child(_icon_lib_grid)
@@ -406,7 +421,7 @@ func _build_dialogs() -> void:
 	lib_file_btn.pressed.connect(_open_file_dialog.bind("lib_add"))
 	lib_file_row.add_child(lib_file_btn)
 	var lib_hint := Label.new()
-	lib_hint.text = "从文件导入的图标会自动入库；删除条目不影响已使用的图标"
+	lib_hint.text = "左键点图标 = 使用，右键 = 删除（不影响已使用的图标）"
 	lib_hint.modulate = Color(1, 1, 1, 0.6)
 	lib_file_row.add_child(lib_hint)
 	lib_box.add_child(lib_file_row)
@@ -473,39 +488,48 @@ func _refresh_icon_lib() -> void:
 		empty.modulate = Color(1, 1, 1, 0.6)
 		_icon_lib_grid.add_child(empty)
 		return
+	# 列数按对话框宽度铺满一行
+	var scroll := _icon_lib_grid.get_parent() as ScrollContainer
+	var avail: float = maxf(scroll.custom_minimum_size.x, 320.0) - 12.0
+	var cell: float = _icon_lib_size + 8.0
+	var cols: int = clampi(int(avail / cell), 1, 64)
+	_icon_lib_grid.columns = cols
 	for i in lib.size():
 		var item: Dictionary = lib[i]
-		var cell := VBoxContainer.new()
-		cell.add_theme_constant_override("separation", 2)
-		var tex := Store.load_texture_from_project(project_id, String(item.get("path", "")))
+		var btn := Button.new()
+		btn.custom_minimum_size = Vector2(_icon_lib_size, _icon_lib_size)
+		btn.tooltip_text = "%s\n左键 = 使用　右键 = 删除" % String(item.get("name", ""))
+		btn.focus_mode = Control.FOCUS_NONE
 		var tr := TextureRect.new()
-		tr.texture = tex
+		tr.texture = Store.load_texture_from_project(project_id, String(item.get("path", "")))
 		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		tr.custom_minimum_size = Vector2(64, 64)
-		cell.add_child(tr)
-		var name_label := Label.new()
-		name_label.text = String(item.get("name", ""))
-		name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		name_label.custom_minimum_size = Vector2(72, 0)
-		cell.add_child(name_label)
-		var btn_row := HBoxContainer.new()
-		var use_btn := Button.new()
-		use_btn.text = "使用"
-		use_btn.tooltip_text = "添加到当前目标"
-		use_btn.pressed.connect(_on_icon_lib_pick.bind(i))
-		btn_row.add_child(use_btn)
-		var del_btn := Button.new()
-		del_btn.text = "删"
-		del_btn.tooltip_text = "从图标库移除此条目（不影响已使用的图标）"
-		del_btn.pressed.connect(_on_icon_lib_delete.bind(i))
-		btn_row.add_child(del_btn)
-		cell.add_child(btn_row)
-		_icon_lib_grid.add_child(cell)
+		tr.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		tr.offset_left = 4.0
+		tr.offset_top = 4.0
+		tr.offset_right = -4.0
+		tr.offset_bottom = -4.0
+		tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		btn.add_child(tr)
+		btn.gui_input.connect(_on_icon_lib_cell_input.bind(i))
+		_icon_lib_grid.add_child(btn)
 
 
-## 从图标库选用：按目标追加到 组件图标 / 注释图标 / 模板图标
+## 图标格输入：左键使用，右键删除
+func _on_icon_lib_cell_input(event: InputEvent, index: int) -> void:
+	if event is InputEventMouseButton and (event as InputEventMouseButton).pressed:
+		if (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+			_on_icon_lib_pick(index)
+		elif (event as InputEventMouseButton).button_index == MOUSE_BUTTON_RIGHT:
+			_on_icon_lib_delete(index)
+
+
+## 缩略图大小滑块
+func _on_icon_lib_size_changed(value: float) -> void:
+	_icon_lib_size = value
+	_refresh_icon_lib()
+
+
 func _on_icon_lib_pick(index: int) -> void:
 	var lib: Array = project_data.get("icon_library", [])
 	if index < 0 or index >= lib.size():

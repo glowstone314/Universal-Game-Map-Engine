@@ -959,7 +959,7 @@ func _run() -> void:
 	# 再次导入同一文件 → 按路径去重不重复入库（资产去重复用同一路径）
 	editor._file_purpose = "lib_add"
 	editor._on_file_selected(src34)
-	_check((editor.project_data["icon_library"] as Array).size() == lib34.size(),
+	_check((editor.project_data["icon_library"] as Array).size() == lib_size_before + 1,
 		"同图再入库不产生重复条目")
 	# 从库选用到组件（target=comp）
 	var comp_icons_cnt: int = (editor.selected_node.comp_data["icons"] as Array).size()
@@ -982,6 +982,38 @@ func _run() -> void:
 	_check((editor.project_data["icon_library"] as Array).size() == lib_cnt - 1, "库条目可删除")
 	_check((editor.selected_node.comp_data["icons"] as Array).size() == comp_icons_cnt + 1,
 		"删除库条目不影响组件已使用的图标")
+
+	# 35. 图标库对话框：滑块尺寸 / 铺满行宽 / 左键使用 / 右键删除
+	var img35 := Image.create(5, 5, false, Image.FORMAT_RGBA8)
+	img35.fill(Color(0.2, 0.8, 0.4))
+	var src35 := ProjectSettings.globalize_path("user://iconlib_src2.png")
+	img35.save_png(src35)
+	var lib_size_35: int = (editor.project_data["icon_library"] as Array).size()
+	editor._file_purpose = "lib_add"
+	editor._on_file_selected(src35)  # 入库一条新图标
+	_check((editor.project_data["icon_library"] as Array).size() == lib_size_35 + 1,
+		"图标库新增一条")
+	editor._select_by_id(comp2_id)
+	editor._icon_lib_target = "comp"
+	editor._open_icon_lib("comp")
+	editor._on_icon_lib_size_changed(96.0)
+	_check(editor._icon_lib_size == 96.0, "滑块调整图标显示尺寸")
+	var expect_cols: int = clampi(int((420.0 - 12.0) / (96.0 + 8.0)), 1, 64)
+	_check(editor._icon_lib_grid.columns == expect_cols,
+		"网格列数按宽度铺满（%d 列）" % editor._icon_lib_grid.columns)
+	var icons_cnt35: int = (editor.selected_node.comp_data["icons"] as Array).size()
+	var ev_l := InputEventMouseButton.new()
+	ev_l.button_index = MOUSE_BUTTON_LEFT
+	ev_l.pressed = true
+	editor._on_icon_lib_cell_input(ev_l, (editor.project_data["icon_library"] as Array).size() - 1)
+	_check((editor.selected_node.comp_data["icons"] as Array).size() == icons_cnt35 + 1,
+		"左键点图标 = 使用")
+	var ev_r := InputEventMouseButton.new()
+	ev_r.button_index = MOUSE_BUTTON_RIGHT
+	ev_r.pressed = true
+	editor._on_icon_lib_cell_input(ev_r, (editor.project_data["icon_library"] as Array).size() - 1)
+	_check((editor.project_data["icon_library"] as Array).size() == lib_size_35,
+		"右键点图标 = 删除（恢复到入库前数量）")
 
 	# 清理
 	store.delete_project(pid)
