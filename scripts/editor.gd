@@ -500,6 +500,14 @@ func _refresh_icon_lib() -> void:
 		btn.custom_minimum_size = Vector2(_icon_lib_size, _icon_lib_size)
 		btn.tooltip_text = "%s\n左键 = 使用　右键 = 删除" % String(item.get("name", ""))
 		btn.focus_mode = Control.FOCUS_NONE
+		# 中灰格子背景：深色图标也能看清
+		var cell_sb := StyleBoxFlat.new()
+		cell_sb.bg_color = Color(0.55, 0.55, 0.55)
+		btn.add_theme_stylebox_override("normal", cell_sb)
+		var cell_sb_hover := cell_sb.duplicate()
+		cell_sb_hover.bg_color = Color(0.64, 0.64, 0.64)
+		btn.add_theme_stylebox_override("hover", cell_sb_hover)
+		btn.add_theme_stylebox_override("pressed", cell_sb.duplicate())
 		var tr := TextureRect.new()
 		tr.texture = Store.load_texture_from_project(project_id, String(item.get("path", "")))
 		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
@@ -917,11 +925,11 @@ func _build_left_panel() -> void:
 	map_img_btn.pressed.connect(_open_file_dialog.bind("background"))
 	left_box.add_child(map_img_btn)
 
-	# —— 参考图 ——
-	_section_header_into(left_box, "参考图")
+	# —— 背景图层（可多张，参考图体系）——
+	_section_header_into(left_box, "背景图层")
 	var add_ref_btn := Button.new()
-	add_ref_btn.text = "添加参考图（选图片）"
-	add_ref_btn.tooltip_text = "叠加辅助图（如游戏截图），可调透明度/位置/缩放/旋转"
+	add_ref_btn.text = "导入背景图（选图片）"
+	add_ref_btn.tooltip_text = "叠加多层背景图（如游戏截图），可调透明度/位置/缩放/旋转/图层位置"
 	add_ref_btn.pressed.connect(_open_file_dialog.bind("ref_add"))
 	left_box.add_child(add_ref_btn)
 	_ref_box = VBoxContainer.new()
@@ -2481,7 +2489,7 @@ func _refresh_ref_list() -> void:
 	var refs: Array = _current_map_data().get("reference_images", [])
 	if refs.is_empty():
 		var empty := Label.new()
-		empty.text = "（无参考图）"
+		empty.text = "（无背景图层）"
 		empty.modulate = Color(1, 1, 1, 0.5)
 		_ref_box.add_child(empty)
 		return
@@ -2489,9 +2497,21 @@ func _refresh_ref_list() -> void:
 		var ref: Dictionary = refs[i]
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 4)
+		var up_btn := Button.new()
+		up_btn.text = "↑"
+		up_btn.custom_minimum_size = Vector2(26, 0)
+		up_btn.tooltip_text = "图层上移（显示在最上层）"
+		up_btn.pressed.connect(_on_ref_move.bind(i, 1))
+		row.add_child(up_btn)
+		var down_btn := Button.new()
+		down_btn.text = "↓"
+		down_btn.custom_minimum_size = Vector2(26, 0)
+		down_btn.tooltip_text = "图层下移（显示在最底层）"
+		down_btn.pressed.connect(_on_ref_move.bind(i, -1))
+		row.add_child(down_btn)
 		var name_btn := Button.new()
-		name_btn.text = String(ref.get("path", "")).get_file()
-		name_btn.tooltip_text = "选中该参考图（在右侧编辑属性）"
+		name_btn.text = "图层%d: %s" % [i + 1, String(ref.get("path", "")).get_file()]
+		name_btn.tooltip_text = "选中该背景图层（在右侧编辑属性）"
 		name_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		name_btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		name_btn.pressed.connect(_on_ref_edit.bind(i))
@@ -2546,6 +2566,25 @@ func _on_ref_delete(index: int) -> void:
 		_rebuild_inspector()
 
 
+## 背景图层上移/下移：交换 reference_images 顺序（数组越靠后越在上层）
+func _on_ref_move(index: int, dir: int) -> void:
+	var refs: Array = _current_map_data().get("reference_images", [])
+	var j: int = index + dir
+	if j < 0 or j >= refs.size():
+		return
+	_begin_mutation("调整背景图层顺序")
+	var item: Dictionary = refs[index]
+	refs.remove_at(index)
+	refs.insert(j, item)
+	_commit_mutation()
+	_selected_ref_id = String(item["id"])  # 选中跟随移动的图层
+	var map_node := _current_map_node()
+	if map_node != null:
+		map_node.rebuild_reference_images()
+	_refresh_ref_list()
+	_rebuild_inspector()
+
+
 func _selected_ref_data() -> Dictionary:
 	var refs: Array = _current_map_data().get("reference_images", [])
 	for r: Dictionary in refs:
@@ -2574,10 +2613,10 @@ func _sync_ref_sprite(ref: Dictionary) -> void:
 func _build_ref_inspector() -> void:
 	var ref := _selected_ref_data()
 	if ref.is_empty():
-		_inspector_box.add_child(_hint_label("参考图不存在"))
+		_inspector_box.add_child(_hint_label("背景图层不存在"))
 		return
 	var title := Label.new()
-	title.text = "参考图（%s）" % String(ref.get("path", "")).get_file()
+	title.text = "背景图层（%s）" % String(ref.get("path", "")).get_file()
 	title.add_theme_font_size_override("font_size", _fs(18))
 	_inspector_box.add_child(title)
 

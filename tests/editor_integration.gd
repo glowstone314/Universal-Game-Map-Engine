@@ -1015,6 +1015,47 @@ func _run() -> void:
 	_check((editor.project_data["icon_library"] as Array).size() == lib_size_35,
 		"右键点图标 = 删除（恢复到入库前数量）")
 
+	# 36. 背景图层：多张导入 + 图层上移/下移（数组顺序 = 叠放顺序）
+	var img36a := Image.create(10, 10, false, Image.FORMAT_RGBA8)
+	img36a.fill(Color(0.8, 0.1, 0.1))
+	var src36a := ProjectSettings.globalize_path("user://bg_layer_a.png")
+	img36a.save_png(src36a)
+	var img36b := Image.create(12, 12, false, Image.FORMAT_RGBA8)
+	img36b.fill(Color(0.1, 0.1, 0.8))
+	var src36b := ProjectSettings.globalize_path("user://bg_layer_b.png")
+	img36b.save_png(src36b)
+	editor._file_purpose = "ref_add"
+	editor._on_file_selected(src36a)
+	editor._on_file_selected(src36b)
+	var refs36: Array = editor._current_map_data().get("reference_images", [])
+	_check(refs36.size() == 2, "地图可导入多张背景图（2 张）")
+	var id_bottom: String = String((refs36[0] as Dictionary)["id"])
+	var id_top: String = String((refs36[1] as Dictionary)["id"])
+	editor._selected_ref_id = id_top
+	editor._on_ref_move(1, -1)  # 顶层图层上移 → 交换到数组头部（更上层）
+	_check(String((refs36[0] as Dictionary)["id"]) == id_top,
+		"图层上移交换顺序（原顶层现在更上层）")
+	_check(editor._selected_ref_id == id_top, "选中跟随移动的图层")
+	# 渲染顺序：ref_layer 第一个子节点 = 数组第一个（更上层）
+	var map_node36: MapNode = editor._current_map_node()
+	var first_spr: Sprite2D = null
+	for c in map_node36.ref_layer.get_children():
+		if c is Sprite2D and not c.is_queued_for_deletion():
+			first_spr = c
+			break
+	_check(first_spr != null and String(first_spr.get_meta("ref_id")) == id_top,
+		"渲染顺序与图层顺序一致（上层先渲染）")
+	editor._on_ref_move(0, 1)  # 下移还原
+	_check(String((refs36[0] as Dictionary)["id"]) == id_bottom, "图层下移还原")
+	# 图标库格子中灰背景
+	editor._icon_lib_target = "comp"
+	editor._open_icon_lib("comp")
+	var lib_cell: Button = editor._icon_lib_grid.get_child(0) if editor._icon_lib_grid.get_child_count() > 0 else null
+	var cell_sb := lib_cell.get_theme_stylebox("normal") as StyleBoxFlat if lib_cell != null else null
+	_check(cell_sb != null and cell_sb.bg_color.r > 0.5 and cell_sb.bg_color.r < 0.6,
+		"图标库格子背景为中灰")
+	editor._icon_lib_dialog.hide()
+
 	# 清理
 	store.delete_project(pid)
 	if failures == 0:
