@@ -940,6 +940,49 @@ func _run() -> void:
 		"开启后组件随视角缩放（scale 不补偿）")
 	editor.camera.zoom = Vector2.ONE
 
+	# 34. 项目图标库：文件导入自动入库 + 从库选用 + 删除条目
+	editor._select_by_id(comp2_id)
+	var lib_size_before: int = (editor.project_data.get("icon_library", []) as Array).size()
+	var img34 := Image.create(6, 6, false, Image.FORMAT_RGBA8)
+	img34.fill(Color(0.9, 0.2, 0.2))
+	var src34 := ProjectSettings.globalize_path("user://iconlib_src.png")
+	img34.save_png(src34)
+	editor._file_purpose = "icon_add"
+	var comp_icons34: Array = editor.selected_node.comp_data["icons"]
+	var icons_before: int = comp_icons34.size()
+	editor._on_file_selected(src34)  # 从文件添加图标 → 自动入库
+	var lib34: Array = editor.project_data.get("icon_library", [])
+	_check((lib34 as Array).size() == lib_size_before + 1, "从文件添加图标自动入库")
+	_check((editor.selected_node.comp_data["icons"] as Array).size() == icons_before + 1, "图标已添加到组件")
+	var lib_path34: String = String((lib34[lib34.size() - 1] as Dictionary)["path"])
+	_check(lib_path34 == String(((comp_icons34[comp_icons34.size() - 1] as Dictionary)["path"])), "库条目路径与组件图标一致")
+	# 再次导入同一文件 → 按路径去重不重复入库（资产去重复用同一路径）
+	editor._file_purpose = "lib_add"
+	editor._on_file_selected(src34)
+	_check((editor.project_data["icon_library"] as Array).size() == lib34.size(),
+		"同图再入库不产生重复条目")
+	# 从库选用到组件（target=comp）
+	var comp_icons_cnt: int = (editor.selected_node.comp_data["icons"] as Array).size()
+	editor._icon_lib_target = "comp"
+	editor._on_icon_lib_pick(lib34.size() - 1)
+	_check((editor.selected_node.comp_data["icons"] as Array).size() == comp_icons_cnt + 1,
+		"从图标库选用添加到组件")
+	# 从库选用到注释（target=tip）
+	editor._icon_lib_target = "tip"
+	var tip_cnt: int = ((editor.selected_node.comp_data["tooltip"] as Dictionary)["elements"] as Array).size()
+	editor._on_icon_lib_pick(lib34.size() - 1)
+	var tip_elems: Array = (editor.selected_node.comp_data["tooltip"] as Dictionary)["elements"]
+	_check((tip_elems as Array).size() == tip_cnt + 1
+		and String((tip_elems[tip_elems.size() - 1] as Dictionary)["type"]) == "icon",
+		"从图标库选用添加到注释")
+	# 删除库条目（不影响已使用）
+	editor._icon_lib_target = "comp"
+	var lib_cnt: int = (editor.project_data["icon_library"] as Array).size()
+	editor._on_icon_lib_delete(lib_cnt - 1)
+	_check((editor.project_data["icon_library"] as Array).size() == lib_cnt - 1, "库条目可删除")
+	_check((editor.selected_node.comp_data["icons"] as Array).size() == comp_icons_cnt + 1,
+		"删除库条目不影响组件已使用的图标")
+
 	# 清理
 	store.delete_project(pid)
 	if failures == 0:

@@ -43,6 +43,11 @@ var _tip_box: VBoxContainer
 var _tip_icon_items: Array = []
 var _tip_icon_index := -1
 
+# 项目图标库：从文件导入的图标自动入库；添加图标时先从库选择
+var _icon_lib_dialog: AcceptDialog
+var _icon_lib_grid: GridContainer
+var _icon_lib_target := ""  # 添加目标："comp"（组件图标）/ "tip"（注释图标）/ "tpl"（模板图标）
+
 # 面板宽度拖拽
 var comp_scale_with_view := true  # 组件是否随视角缩放（全局设置）
 const PANEL_LEFT_MIN := 170.0
@@ -379,6 +384,35 @@ func _build_dialogs() -> void:
 	_settings_dialog.confirmed.connect(_on_settings_apply)
 	add_child(_settings_dialog)
 
+	# 图标库选择对话框
+	_icon_lib_dialog = AcceptDialog.new()
+	_icon_lib_dialog.title = "图标库"
+	_icon_lib_dialog.ok_button_text = "关闭"
+	var lib_box := VBoxContainer.new()
+	lib_box.add_theme_constant_override("separation", 8)
+	lib_box.theme = _ui_theme
+	var lib_scroll := ScrollContainer.new()
+	lib_scroll.custom_minimum_size = Vector2(420, 300)
+	lib_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	lib_box.add_child(lib_scroll)
+	_icon_lib_grid = GridContainer.new()
+	_icon_lib_grid.columns = 4
+	_icon_lib_grid.add_theme_constant_override("h_separation", 8)
+	_icon_lib_grid.add_theme_constant_override("v_separation", 8)
+	lib_scroll.add_child(_icon_lib_grid)
+	var lib_file_row := HBoxContainer.new()
+	var lib_file_btn := Button.new()
+	lib_file_btn.text = "从文件添加到图标库"
+	lib_file_btn.pressed.connect(_open_file_dialog.bind("lib_add"))
+	lib_file_row.add_child(lib_file_btn)
+	var lib_hint := Label.new()
+	lib_hint.text = "从文件导入的图标会自动入库；删除条目不影响已使用的图标"
+	lib_hint.modulate = Color(1, 1, 1, 0.6)
+	lib_file_row.add_child(lib_hint)
+	lib_box.add_child(lib_file_row)
+	_icon_lib_dialog.add_child(lib_box)
+	add_child(_icon_lib_dialog)
+
 
 func _build_topbar() -> void:
 	var top := PanelContainer.new()
@@ -418,6 +452,105 @@ func _build_topbar() -> void:
 
 func _on_settings_slider_changed(value: float) -> void:
 	_settings_value_label.text = "%.2fx" % value
+
+
+# ---------- 项目图标库 ----------
+
+func _open_icon_lib(target: String) -> void:
+	_icon_lib_target = target
+	_refresh_icon_lib()
+	_icon_lib_dialog.popup_centered()
+
+
+func _refresh_icon_lib() -> void:
+	for c in _icon_lib_grid.get_children():
+		_icon_lib_grid.remove_child(c)
+		c.queue_free()
+	var lib: Array = project_data.get("icon_library", [])
+	if lib.is_empty():
+		var empty := Label.new()
+		empty.text = "图标库为空：从文件添加图标后会自动入库"
+		empty.modulate = Color(1, 1, 1, 0.6)
+		_icon_lib_grid.add_child(empty)
+		return
+	for i in lib.size():
+		var item: Dictionary = lib[i]
+		var cell := VBoxContainer.new()
+		cell.add_theme_constant_override("separation", 2)
+		var tex := Store.load_texture_from_project(project_id, String(item.get("path", "")))
+		var tr := TextureRect.new()
+		tr.texture = tex
+		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		tr.custom_minimum_size = Vector2(64, 64)
+		cell.add_child(tr)
+		var name_label := Label.new()
+		name_label.text = String(item.get("name", ""))
+		name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		name_label.custom_minimum_size = Vector2(72, 0)
+		cell.add_child(name_label)
+		var btn_row := HBoxContainer.new()
+		var use_btn := Button.new()
+		use_btn.text = "使用"
+		use_btn.tooltip_text = "添加到当前目标"
+		use_btn.pressed.connect(_on_icon_lib_pick.bind(i))
+		btn_row.add_child(use_btn)
+		var del_btn := Button.new()
+		del_btn.text = "删"
+		del_btn.tooltip_text = "从图标库移除此条目（不影响已使用的图标）"
+		del_btn.pressed.connect(_on_icon_lib_delete.bind(i))
+		btn_row.add_child(del_btn)
+		cell.add_child(btn_row)
+		_icon_lib_grid.add_child(cell)
+
+
+## 从图标库选用：按目标追加到 组件图标 / 注释图标 / 模板图标
+func _on_icon_lib_pick(index: int) -> void:
+	var lib: Array = project_data.get("icon_library", [])
+	if index < 0 or index >= lib.size():
+		return
+	var rel: String = String((lib[index] as Dictionary).get("path", ""))
+	if rel == "":
+		return
+	match _icon_lib_target:
+		"comp":
+			if selected_node == null:
+				_set_status("先选中一个组件再添加图标")
+				return
+			_begin_mutation("添加图标")
+			selected_node.comp_data["icons"].append(Store.new_icon_item(rel))
+			_commit_mutation()
+			_after_mutation()
+		"tip":
+			if selected_node == null:
+				return
+			_begin_mutation("添加注释图标")
+			var el := Store.new_tip_element("icon")
+			el["path"] = rel
+			_ensure_tooltip(selected_node.comp_data)["elements"].append(el)
+			_commit_mutation()
+			_after_mutation()
+			_refresh_hover_card()
+		"tpl":
+			var tpl := _template_by_id(_editing_template_id)
+			if tpl.is_empty():
+				return
+			_begin_mutation("模板添加图标")
+			tpl["icons"].append(Store.new_icon_item(rel))
+			_commit_mutation()
+			_after_mutation()
+	_icon_lib_dialog.hide()
+
+
+func _on_icon_lib_delete(index: int) -> void:
+	var lib: Array = project_data.get("icon_library", [])
+	if index < 0 or index >= lib.size():
+		return
+	_begin_mutation("图标库移除条目")
+	lib.remove_at(index)
+	_commit_mutation()
+	_refresh_icon_lib()
 
 
 ## 组件随视角缩放开关：立即生效并持久化（跨项目共享）
@@ -1484,7 +1617,11 @@ func _build_template_editor() -> void:
 	for i in icons.size():
 		_inspector_box.add_child(_icon_row(icons, i))
 	var add_icon_btn := Button.new()
-	add_icon_btn.text = "+ 添加图标（选图片）"
+	var tpl_lib_btn := Button.new()
+	tpl_lib_btn.text = "+ 从图标库选择"
+	tpl_lib_btn.pressed.connect(_open_icon_lib.bind("tpl"))
+	_inspector_box.add_child(tpl_lib_btn)
+	add_icon_btn.text = "+ 从文件添加（选图片）"
 	add_icon_btn.pressed.connect(_open_file_dialog.bind("tpl_icon_add"))
 	_inspector_box.add_child(add_icon_btn)
 
@@ -2726,7 +2863,12 @@ func _build_component_inspector() -> void:
 	for i in icons.size():
 		_inspector_box.add_child(_icon_row(icons, i))
 	var add_icon_btn := Button.new()
-	add_icon_btn.text = "+ 添加图标（选图片）"
+	var lib_btn := Button.new()
+	lib_btn.text = "+ 从图标库选择"
+	lib_btn.tooltip_text = "从项目图标库选择（导入过的图标会自动入库）"
+	lib_btn.pressed.connect(_open_icon_lib.bind("comp"))
+	_inspector_box.add_child(lib_btn)
+	add_icon_btn.text = "+ 从文件添加（选图片）"
 	add_icon_btn.pressed.connect(_open_file_dialog.bind("icon_add"))
 	_inspector_box.add_child(add_icon_btn)
 
@@ -2828,7 +2970,7 @@ func _on_tip_add_clicked(kind: String, comp: Dictionary) -> void:
 	if kind == "icon":
 		if selected_node == null:
 			return
-		_open_file_dialog("tip_icon_add")
+		_open_icon_lib("tip")
 		return
 	_begin_mutation("添加注释元素")
 	_ensure_tooltip(comp)["elements"].append(Store.new_tip_element(kind))
@@ -3681,6 +3823,7 @@ func _on_file_selected(path: String) -> void:
 			_begin_mutation("添加图标")
 			selected_node.comp_data["icons"].append(Store.new_icon_item(rel3))
 			_commit_mutation()
+			Store.upsert_icon_library(project_data, rel3)  # 自动入库
 			_after_mutation()
 		"icon_replace":
 			var rel4 := Store.import_image(project_id, path)
@@ -3703,7 +3846,9 @@ func _on_file_selected(path: String) -> void:
 			tip_el["path"] = rel5
 			_ensure_tooltip(selected_node.comp_data)["elements"].append(tip_el)
 			_commit_mutation()
+			Store.upsert_icon_library(project_data, rel5)  # 自动入库
 			_after_mutation()
+			_refresh_hover_card()
 		"tpl_icon_add":
 			var tpl_i := _template_by_id(_editing_template_id)
 			if tpl_i.is_empty():
@@ -3715,7 +3860,16 @@ func _on_file_selected(path: String) -> void:
 			_begin_mutation("模板添加图标")
 			tpl_i["icons"].append(Store.new_icon_item(rel7))
 			_commit_mutation()
+			Store.upsert_icon_library(project_data, rel7)  # 自动入库
 			_after_mutation()
+		"lib_add":
+			var rel8 := Store.import_image(project_id, path)
+			if rel8 == "":
+				push_error("图标库导入失败：%s" % path)
+				return
+			Store.upsert_icon_library(project_data, rel8)
+			Store.save_project(project_id, project_data)  # 立即落库（对话框打开期间不依赖编辑器保存）
+			_refresh_icon_lib()
 		"tip_icon_replace":
 			var rel6 := Store.import_image(project_id, path)
 			if rel6 == "":

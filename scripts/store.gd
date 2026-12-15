@@ -118,9 +118,47 @@ func delete_project(project_id: String) -> bool:
 func load_project(project_id: String) -> Dictionary:
 	var data: Dictionary = _read_json("%s/project.json" % project_dir(project_id))
 	# 静默数据规范化：清理历史遗留的重复资产（引用改写 + 删除重复文件）
-	if not data.is_empty() and dedupe_assets(project_id, data):
-		save_project(project_id, data)
+	if not data.is_empty():
+		if dedupe_assets(project_id, data):
+			save_project(project_id, data)
+		# 图标库自动回填：把项目里已使用的图标全部登记进库（旧项目一次到位）
+		var lib_changed := false
+		for dim: Dictionary in data.get("dimensions", []):
+			for m: Dictionary in dim.get("maps", []):
+				for c: Dictionary in m.get("components", []):
+					for icon: Dictionary in c.get("icons", []):
+						lib_changed = upsert_icon_library(data, String(icon.get("path", ""))) or lib_changed
+					var tip: Variant = c.get("tooltip")
+					if tip is Dictionary:
+						for e: Dictionary in (tip as Dictionary).get("elements", []):
+							if String(e.get("type", "")) == "icon":
+								lib_changed = upsert_icon_library(data, String(e.get("path", ""))) or lib_changed
+		for t: Dictionary in data.get("templates", []):
+			for icon: Dictionary in t.get("icons", []):
+				lib_changed = upsert_icon_library(data, String(icon.get("path", ""))) or lib_changed
+		if lib_changed:
+			save_project(project_id, data)
 	return data
+
+
+# ---------- 图标库 ----------
+
+func new_icon_library_item(path: String) -> Dictionary:
+	return {"id": gen_id("lib"), "path": path, "name": path.get_file().get_basename()}
+
+
+## 图标入库：按路径去重（同一资产只登记一次）；返回是否有变更
+func upsert_icon_library(data: Dictionary, path: String) -> bool:
+	if path == "" or not path.begins_with("assets/"):
+		return false
+	var lib: Array = data.get("icon_library", [])
+	if not data.has("icon_library"):
+		data["icon_library"] = lib
+	for item: Dictionary in lib:
+		if String(item.get("path", "")) == path:
+			return false
+	lib.append(new_icon_library_item(path))
+	return true
 
 
 func save_project(project_id: String, data: Dictionary) -> bool:
