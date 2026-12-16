@@ -311,7 +311,7 @@ func _refresh_all() -> void:
 
 	_apply_map_z()
 	if not _view_initialized and not map_nodes.is_empty():
-		camera.global_position = map_nodes[0].center_world()
+		camera.global_position = map_nodes[0].content_center_world()  # 对准实际内容（参考图/组件）
 		_view_initialized = true
 	var map_node := _current_map_node()
 	if map_node != null:
@@ -4126,7 +4126,14 @@ func _build_bottom_panel() -> void:
 	_bottom_add_legend_btn.tooltip_text = "添加图例区域：展示主图标 → 说明（预览下点图标可列出对应组件）"
 	_bottom_add_legend_btn.pressed.connect(_on_bottom_add_region.bind("legend"))
 	_bottom_header.add_child(_bottom_add_legend_btn)
-	_bottom_header.add_child(_hint_label("编辑：点击区域选中后右侧编辑；拖区域间隙调宽度"))
+	# 不用 autowrap 的 _hint_label：HBox 中 autowrap 的 Label min 宽度是单字，
+	# 会被挤成竖排并把面板 min 高度撑爆（面板底边锚定，向下溢出窗口）
+	var bottom_hint := Label.new()
+	bottom_hint.text = "编辑：点击区域选中后右侧编辑；拖区域间隙调宽度"
+	bottom_hint.modulate = Color(1.0, 1.0, 1.0, 0.7)
+	bottom_hint.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	bottom_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_bottom_header.add_child(bottom_hint)
 	v.add_child(_bottom_header)
 
 	_bottom_regions_box = HBoxContainer.new()
@@ -4261,13 +4268,26 @@ func _bottom_apply_drag(index: int, dx: float) -> void:
 func _make_bottom_region_panel(region: Dictionary, width: float) -> PanelContainer:
 	var panel := PanelContainer.new()
 	panel.custom_minimum_size = Vector2(maxf(width, 60.0), 0)
+	panel.clip_contents = true
 	panel.tooltip_text = "点击选中区域（右侧编辑）" if not preview_mode else ""
+	# 内容内边距（默认 stylebox 边距为 0，内容会贴边）
+	var pad := StyleBoxFlat.new()
+	pad.bg_color = Color(1, 1, 1, 0.03)
+	pad.content_margin_left = 10.0
+	pad.content_margin_right = 10.0
+	pad.content_margin_top = 8.0
+	pad.content_margin_bottom = 8.0
+	panel.add_theme_stylebox_override("panel", pad)
 	var selected: bool = String(region.get("id", "")) == _bottom_sel_id
 	if selected:
 		var sb := StyleBoxFlat.new()
 		sb.bg_color = Color(1, 1, 1, 0.05)
 		sb.border_color = Color(0.4, 0.8, 1.0)
 		sb.set_border_width_all(2)
+		sb.content_margin_left = 10.0
+		sb.content_margin_right = 10.0
+		sb.content_margin_top = 8.0
+		sb.content_margin_bottom = 8.0
 		panel.add_theme_stylebox_override("panel", sb)
 	panel.gui_input.connect(_on_bottom_region_gui_input.bind(region))
 	var kind := String(region.get("type", "text_image"))
@@ -4384,23 +4404,12 @@ func _make_legend_region_content(region: Dictionary) -> Control:
 		return flow
 	var owner_id := _legend_owner_map_id(region)
 	for item: Dictionary in items:
+		# 用 Button 自带 icon+text（自动 min size）；子节点方式 Button 不会为其
+		# 计算最小尺寸，多个条目会全部叠在原点
 		var btn := Button.new()
 		btn.focus_mode = Control.FOCUS_NONE
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 4)
-		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var tr := TextureRect.new()
-		tr.texture = Store.load_texture_from_project(project_id, String(item.get("icon_path", "")))
-		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		tr.custom_minimum_size = Vector2(32, 32)
-		tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		row.add_child(tr)
-		var lbl := Label.new()
-		lbl.text = String(item.get("desc", ""))
-		lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		row.add_child(lbl)
-		btn.add_child(row)
+		btn.icon = Store.load_texture_from_project(project_id, String(item.get("icon_path", "")))
+		btn.text = String(item.get("desc", ""))
 		if preview_mode:
 			btn.tooltip_text = "点击列出地图上所有使用该主图标的组件"
 			btn.pressed.connect(_on_legend_item_clicked.bind(owner_id, item))

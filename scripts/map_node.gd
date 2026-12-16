@@ -148,5 +148,25 @@ func center_world() -> Vector2:
 	return to_global(bg_size * 0.5)
 
 
+## 地图内容（参考图/组件）包围盒中心的世界坐标；无内容时回退地图中心。
+## 用于初始视口对准实际内容（有底图时 bg_size 占位中心会偏离内容）。
+func content_center_world() -> Vector2:
+	var points: Array = []
+	for spr: Sprite2D in ref_layer.get_children():
+		if spr.texture != null:
+			var sz: Vector2 = spr.texture.get_size() * spr.scale
+			points.append(spr.position + sz * 0.5)
+	for cn: ComponentNode in component_nodes:
+		points.append(cn.position)
+	if points.is_empty():
+		return center_world()
+	var lo: Vector2 = points[0]
+	var hi: Vector2 = points[0]
+	for p: Vector2 in points:
+		lo = lo.min(p)
+		hi = hi.max(p)
+	return to_global((lo + hi) * 0.5)
+
+
 func map_id() -> String:
 	return String(map_data.get("id", ""))
