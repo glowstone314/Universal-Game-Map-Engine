@@ -143,6 +143,72 @@ func load_project(project_id: String) -> Dictionary:
 	return data
 
 
+# ---------- 项目导入 / 导出 ----------
+
+## 项目导出：打包 project.json + assets 为 zip 包（自定义扩展名 .gmproj）
+func export_project(project_id: String, dest_abs: String) -> bool:
+	var data := load_project(project_id)
+	if data.is_empty():
+		return false
+	var packer := ZIPPacker.new()
+	if packer.open(dest_abs) != OK:
+		return false
+	packer.start_file("project.json")
+	packer.write_file(JSON.stringify(data, "\t").to_utf8_buffer())
+	packer.close_file()
+	var dir := DirAccess.open(assets_dir(project_id))
+	if dir != null:
+		dir.list_dir_begin()
+		var f := dir.get_next()
+		while f != "":
+			if not dir.current_is_dir():
+				var bytes := FileAccess.get_file_as_bytes(
+					ProjectSettings.globalize_path("%s/%s" % [assets_dir(project_id), f]))
+				packer.start_file("assets/%s" % f)
+				packer.write_file(bytes)
+				packer.close_file()
+			f = dir.get_next()
+	packer.close()
+	return true
+
+
+## 项目导入：解压 .gmproj/.zip 为新项目（生成新 id，避免与现有项目冲突）
+## 返回 {ok, id, name, error}
+func import_project(src_abs: String) -> Dictionary:
+	var reader := ZIPReader.new()
+	if reader.open(src_abs) != OK:
+		return {"ok": false, "error": "无法读取文件（需要 .gmproj / .zip 项目包）"}
+	if not reader.file_exists("project.json"):
+		reader.close()
+		return {"ok": false, "error": "包内缺少 project.json（不是本引擎的项目包）"}
+	var parsed: Variant = JSON.parse_string(reader.read_file("project.json").get_string_from_utf8())
+	if parsed == null or not (parsed is Dictionary):
+		reader.close()
+		return {"ok": false, "error": "project.json 解析失败"}
+	reader.close()
+	var data: Dictionary = parsed
+	var proj_name := String(data.get("meta", {}).get("name", "导入项目"))
+	var new_id := gen_id("proj")
+	var dest_dir := project_dir(new_id)
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(dest_dir))
+	# 二次读取以解压全部内容（project.json 稍后以新 id 重写）
+	var reader2 := ZIPReader.new()
+	if reader2.open(src_abs) != OK:
+		return {"ok": false, "error": "无法读取文件"}
+	for file_path in reader2.get_files():
+		if file_path.ends_with("/") or file_path.contains(".."):
+			continue  # 跳过目录项与越界路径（zip 安全）
+		var content := reader2.read_file(file_path)
+		var gd := FileAccess.open("%s/%s" % [dest_dir, file_path], FileAccess.WRITE)
+		if gd != null:
+			gd.store_buffer(content)
+			gd.close()
+	reader2.close()
+	data["meta"]["id"] = new_id
+	save_project(new_id, data)
+	return {"ok": true, "id": new_id, "name": proj_name}
+
+
 # ---------- 图标库 ----------
 
 func new_icon_library_item(path: String) -> Dictionary:

@@ -44,6 +44,7 @@ var _tip_icon_items: Array = []
 var _tip_icon_index := -1
 
 # 项目图标库：从文件导入的图标自动入库；添加图标时先从库选择
+var _export_dialog: FileDialog
 var _icon_lib_dialog: AcceptDialog
 var _icon_lib_grid: GridContainer
 var _icon_lib_size := 64.0  # 缩略图显示尺寸（滑块可调）
@@ -390,6 +391,17 @@ func _build_dialogs() -> void:
 	_settings_dialog.confirmed.connect(_on_settings_apply)
 	add_child(_settings_dialog)
 
+	# 导出项目对话框（另存为）
+	_export_dialog = FileDialog.new()
+	_export_dialog.file_mode = FileDialog.FILE_MODE_SAVE_FILE
+	_export_dialog.access = FileDialog.ACCESS_FILESYSTEM
+	_export_dialog.use_native_dialog = false  # 与文件选择一致：自绘防被埋
+	_export_dialog.filters = PackedStringArray(["*.gmproj ; 项目包"])
+	_export_dialog.current_file = "项目.gmproj"
+	_export_dialog.title = "导出项目"
+	_export_dialog.file_selected.connect(_on_export_path_selected)
+	add_child(_export_dialog)
+
 	# 图标库选择对话框
 	_icon_lib_dialog = AcceptDialog.new()
 	_icon_lib_dialog.title = "图标库"
@@ -456,6 +468,11 @@ func _build_topbar() -> void:
 	save_btn.text = "保存 (Ctrl+S)"
 	save_btn.pressed.connect(_save_now)
 	top_box.add_child(save_btn)
+	var export_btn := Button.new()
+	export_btn.text = "导出项目"
+	export_btn.tooltip_text = "把当前项目（含图片资产）打包为 .gmproj 文件，可分享或在其他电脑导入"
+	export_btn.pressed.connect(_on_export_project)
+	top_box.add_child(export_btn)
 	var settings_btn := Button.new()
 	settings_btn.text = "设置"
 	settings_btn.pressed.connect(func() -> void:
@@ -3963,6 +3980,21 @@ func _on_file_selected(path: String) -> void:
 
 
 # ---------- 保存 / 返回 ----------
+
+## 导出当前项目为 .gmproj 包（project.json + assets 打包）
+func _on_export_project() -> void:
+	_save_now()
+	var proj_name := String(project_data.get("meta", {}).get("name", "项目"))
+	_export_dialog.current_file = "%s.gmproj" % proj_name
+	_export_dialog.popup_centered()
+
+
+func _on_export_path_selected(dest: String) -> void:
+	if Store.export_project(project_id, dest):
+		_set_status("项目已导出：%s" % dest)
+	else:
+		_set_status("导出失败：无法写入目标文件")
+
 
 func _save_now() -> void:
 	if project_data.is_empty():

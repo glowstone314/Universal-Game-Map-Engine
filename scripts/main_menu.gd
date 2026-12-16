@@ -4,6 +4,8 @@ extends Control
 const EDITOR_SCENE := "res://scenes/editor.tscn"
 
 var _list_box: VBoxContainer
+var _root_box: VBoxContainer
+var _import_dialog: FileDialog
 var _new_dialog: AcceptDialog
 var _name_input: LineEdit
 var _delete_target := ""
@@ -41,6 +43,7 @@ func _build_ui() -> void:
 	panel.add_child(margin)
 
 	var vbox := VBoxContainer.new()
+	_root_box = vbox
 	vbox.add_theme_constant_override("separation", 12)
 	margin.add_child(vbox)
 
@@ -49,10 +52,19 @@ func _build_ui() -> void:
 	title.add_theme_font_size_override("font_size", _fs(28))
 	vbox.add_child(title)
 
+	var btn_row := HBoxContainer.new()
+	btn_row.add_theme_constant_override("separation", 8)
 	var new_btn := Button.new()
 	new_btn.text = "新建项目"
 	new_btn.pressed.connect(_on_new_project)
-	vbox.add_child(new_btn)
+	new_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn_row.add_child(new_btn)
+	var import_btn := Button.new()
+	import_btn.text = "导入项目"
+	import_btn.tooltip_text = "从 .gmproj / .zip 项目包导入"
+	import_btn.pressed.connect(_on_import_project)
+	btn_row.add_child(import_btn)
+	vbox.add_child(btn_row)
 
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -79,6 +91,39 @@ func _build_ui() -> void:
 	_new_dialog.add_child(dialog_box)
 	_new_dialog.confirmed.connect(_on_create_confirmed)
 	add_child(_new_dialog)
+
+	# 导入项目文件对话框
+	_import_dialog = FileDialog.new()
+	_import_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	_import_dialog.access = FileDialog.ACCESS_FILESYSTEM
+	_import_dialog.use_native_dialog = false  # 自绘，避免被其他窗口埋住
+	_import_dialog.filters = PackedStringArray(["*.gmproj ; 项目包", "*.zip ; 项目包(zip)"])
+	_import_dialog.title = "导入项目"
+	_import_dialog.file_selected.connect(_on_import_file_selected)
+	add_child(_import_dialog)
+
+
+func _on_import_project() -> void:
+	_import_dialog.popup_centered()
+
+
+func _on_import_file_selected(path: String) -> void:
+	var result: Dictionary = Store.import_project(path)
+	if bool(result.get("ok", false)):
+		_refresh_list()
+		_set_menu_status("已导入项目「%s」" % String(result.get("name", "")))
+	else:
+		_set_menu_status("导入失败：%s" % String(result.get("error", "未知错误")))
+
+
+var _menu_status_label: Label
+
+func _set_menu_status(text: String) -> void:
+	if _menu_status_label == null:
+		_menu_status_label = Label.new()
+		_menu_status_label.modulate = Color(1, 1, 1, 0.7)
+		_root_box.add_child(_menu_status_label)
+	_menu_status_label.text = text
 
 
 func _refresh_list() -> void:

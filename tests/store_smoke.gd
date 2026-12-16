@@ -126,6 +126,32 @@ func _run() -> void:
 	else:
 		_fail("去重失败 icon_path=%s dup_gone=%s keep_alive=%s" % [icon_path, dup_gone, keep_alive])
 
+	# 7. 项目导出 / 导入（.gmproj 打包链路）
+	var export_path: String = ProjectSettings.globalize_path("user://smoke_export.gmproj")
+	if not store.export_project(pid, export_path):
+		_fail("export_project 失败")
+	else:
+		var imp: Dictionary = store.import_project(export_path)
+		if not bool(imp.get("ok", false)):
+			_fail("import_project 失败: %s" % str(imp))
+		else:
+			var imp_id: String = String(imp["id"])
+			var data4: Dictionary = store.load_project(imp_id)
+			var imp_comps: Array = ((data4["dimensions"] as Array)[0]["maps"][0] as Dictionary)["components"]
+			if String(imp_id) != pid \
+					and (imp_comps as Array).size() == 1 \
+					and String((((imp_comps[0] as Dictionary)["texts"] as Array)[0] as Dictionary)["content"]) == "物资点":
+				_ok("导出→导入：组件数据一致，导入生成新项目 id")
+			else:
+				_fail("导入数据不一致 id=%s comps=%d" % [imp_id, (imp_comps as Array).size()])
+			store.delete_project(imp_id)
+			var gone: bool = not DirAccess.dir_exists_absolute(
+				ProjectSettings.globalize_path(store.project_dir(imp_id)))
+			if gone:
+				_ok("导入的测试项目已清理")
+			else:
+				_fail("导入项目清理失败")
+
 	# 6. 删除（移入回收站）
 	if not store.delete_project(pid):
 		_fail("delete_project 失败")
