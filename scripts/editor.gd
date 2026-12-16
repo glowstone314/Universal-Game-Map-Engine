@@ -221,6 +221,9 @@ func _process(delta: float) -> void:
 		_coord_drag_end()
 	if _panel_drag_side != "" and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		_panel_drag_end()
+	if _bottom_drag_idx >= 0 and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		_bottom_drag_idx = -1  # 分隔条拖拽 release 丢失的兜底
+		Store.save_project(project_id, project_data)
 	# 方向键移动：1 秒无按键则把整段移动合并为一条撤销记录
 	if _nudge_pending:
 		_nudge_idle += delta
@@ -754,9 +757,13 @@ func _layout_panel_handles() -> void:
 	if _left_handle == null or _right_handle == null:
 		return
 	var vp := get_viewport().get_visible_rect().size
-	_left_handle.position = Vector2(_panel_left_width - 3.0, 56.0)
+	# 用面板实际显示宽度（内容 min 宽可能把面板撑得比设置值宽，线必须贴实际边缘，
+	# 否则钳制后线还会继续移动而面板不动）
+	var left_w: float = _left_panel.size.x if _left_panel != null and is_instance_valid(_left_panel) else _panel_left_width
+	var right_w: float = _right_panel.size.x if _right_panel != null and is_instance_valid(_right_panel) else _panel_right_width
+	_left_handle.position = Vector2(left_w - 3.0, 56.0)
 	_left_handle.size = Vector2(8.0, vp.y - 96.0)
-	_right_handle.position = Vector2(vp.x - _panel_right_width - 5.0, 56.0)
+	_right_handle.position = Vector2(vp.x - right_w - 5.0, 56.0)
 	_right_handle.size = Vector2(8.0, vp.y - 96.0)
 
 
@@ -4206,7 +4213,12 @@ func _rebuild_bottom_panel() -> void:
 		empty.modulate = Color(1, 1, 1, 0.5)
 		_bottom_regions_box.add_child(empty)
 		return
-	var avail := maxf(_bottom_regions_box.size.x, 320.0)
+	# avail 必须用稳定来源（视口 - 面板宽度设置）。用 regions_box.size.x 会形成
+	# 正反馈：区域 min 宽总和 = avail + 分隔条/间距 > avail → 撑大面板 →
+	# 下次 rebuild 用更大的 size → 每次点击/重建整体加宽
+	var vp_w: float = get_viewport().get_visible_rect().size.x
+	var panel_w: float = vp_w if preview_mode else vp_w - _panel_left_width - _panel_right_width
+	var avail: float = maxf(panel_w - 40.0 - 6.0 * float(regions.size() - 1), 200.0)
 	var total_ratio := 0.0
 	for r: Dictionary in regions:
 		total_ratio += maxf(float(r.get("ratio", 1.0)), BOTTOM_REGION_MIN_RATIO)
@@ -4246,6 +4258,13 @@ func _on_bottom_divider_input(event: InputEvent, index: int) -> void:
 			_bottom_drag_idx = -1
 			Store.save_project(project_id, project_data)  # 拖拽结束落盘（同面板宽度，实时调参不进历史）
 	elif event is InputEventMouseMotion and _bottom_drag_idx >= 0:
+		# 鼠标拖出分隔条后松开，release 不会送达本控件 → _bottom_drag_idx 会卡住，
+		# 之后鼠标每次划过分隔条都会触发一次拖拽（表现为"经过就加宽"）。
+		# 双保险：motion 时必须仍按着左键；_process 兜底清除。
+		if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+			_bottom_drag_idx = -1
+			Store.save_project(project_id, project_data)
+			return
 		var gx: float = (_bottom_regions_box.get_global_transform() * (event as InputEventMouseMotion).position).x
 		_bottom_apply_drag(_bottom_drag_idx, gx - _bottom_drag_x)
 
@@ -4291,11 +4310,21 @@ func _make_bottom_region_panel(region: Dictionary, width: float) -> PanelContain
 		panel.add_theme_stylebox_override("panel", sb)
 	panel.gui_input.connect(_on_bottom_region_gui_input.bind(region))
 	var kind := String(region.get("type", "text_image"))
-	if kind == "legend":
-		panel.add_child(_make_legend_region_content(region))
-	else:
-		panel.add_child(_make_text_image_region_content(region))
+	var content: Control = _make_legend_region_content(region) if kind == "legend" \
+		else _make_text_image_region_content(region)
+	panel.add_child(content)
+	if not preview_mode:
+		# 编辑模式：内容全部不拦截鼠标（TextureRect 等默认 STOP 会吃掉点击，
+		# 导致区域无法选中），点击统一落到面板 gui_input → 选中
+		_set_mouse_ignore_recursive(content)
 	return panel
+
+
+func _set_mouse_ignore_recursive(node: Node) -> void:
+	if node is Control:
+		(node as Control).mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for c in node.get_children():
+		_set_mouse_ignore_recursive(c)
 
 
 func _on_bottom_region_gui_input(event: InputEvent, region: Dictionary) -> void:
