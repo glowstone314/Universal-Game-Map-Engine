@@ -108,6 +108,8 @@ func create_project(project_name: String) -> String:
 ## 实测（Godot 4.7.2 / Windows）：move_to_trash 移入回收站成功但返回 false，
 ## 返回值不可靠，以"目录已从原位置消失"为判定标准
 func delete_project(project_id: String) -> bool:
+	_texture_cache.clear()  # 项目级纹理缓存随项目删除一并清理
+	_asset_hash_cache.erase(project_id)
 	var abs_path := ProjectSettings.globalize_path(project_dir(project_id))
 	if not DirAccess.dir_exists_absolute(abs_path):
 		return false
@@ -292,16 +294,25 @@ func new_calibration_point(pixel: Vector2, game: Vector2) -> Dictionary:
 # ---------- 资源 ----------
 
 ## 从项目 assets 加载图片为纹理；路径为项目内相对路径
+## 纹理缓存（会话级）：key = 项目id + 资产路径。
+## 组件/背景图层频繁重建（每次属性调整都 rebuild），无缓存则每次都从磁盘解码
+var _texture_cache := {}
+
 func load_texture_from_project(project_id: String, rel_path: String) -> Texture2D:
 	if rel_path == "":
 		return null
+	var key := "%s|%s" % [project_id, rel_path]
+	if _texture_cache.has(key):
+		return _texture_cache[key]
 	var abs := ProjectSettings.globalize_path("%s/%s" % [project_dir(project_id), rel_path])
 	if not FileAccess.file_exists(abs):
 		return null
 	var img := Image.load_from_file(abs)
 	if img == null:
 		return null
-	return ImageTexture.create_from_image(img)
+	var tex := ImageTexture.create_from_image(img)
+	_texture_cache[key] = tex
+	return tex
 
 
 ## 把外部图片复制进项目 assets，返回相对路径；失败返回空串

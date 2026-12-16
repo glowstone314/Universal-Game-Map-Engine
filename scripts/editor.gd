@@ -201,7 +201,6 @@ func _process(delta: float) -> void:
 		_coord_drag_end()
 	if _panel_drag_side != "" and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		_panel_drag_end()
-	_layout_panel_handles()
 	# 方向键移动：1 秒无按键则把整段移动合并为一条撤销记录
 	if _nudge_pending:
 		_nudge_idle += delta
@@ -210,7 +209,13 @@ func _process(delta: float) -> void:
 	# 悬停反馈：命中最近的组件 → 目标倍率 1.25 + 注释卡片
 	# hover_pick_enabled=false 时不接管悬停状态（测试/外部直接控制 _hovered_comp 与 hover_target）
 	if hover_pick_enabled and not project_data.is_empty() and not _dragging_comp and not _drag_region:
-		var hov: ComponentNode = _pick_component(get_global_mouse_position())
+		var mouse_pos := get_global_mouse_position()
+		# 拾取缓存：鼠标未动且缩放未变时结果不变，跳过全组件扫描
+		if mouse_pos != _pick_cache_pos or camera.zoom.x != _pick_cache_zoom:
+			_pick_cache_pos = mouse_pos
+			_pick_cache_zoom = camera.zoom.x
+			_pick_cache_result = _pick_component(mouse_pos)
+		var hov: ComponentNode = _pick_cache_result
 		if hov != _hovered_comp:
 			_hovered_comp = hov
 			_rebuild_tip_card()
@@ -637,6 +642,7 @@ func _build_ui_panels() -> void:
 	_left_handle = _make_panel_handle("left")
 	_right_handle = _make_panel_handle("right")
 	_layout_panel_handles()
+	get_viewport().size_changed.connect(_layout_panel_handles)  # 窗口缩放时重排（不再每帧轮询）
 
 
 ## 面板宽度拖拽条：贴在面板内缘，悬停显示左右箭头光标
@@ -1202,7 +1208,12 @@ func _del_button(callback: Callable) -> Button:
 	return btn
 
 
+var _status_text_cache := ""
+
 func _set_status(text: String) -> void:
+	if _status_text_cache == text:
+		return  # 脏检查：每帧坐标读数等高频调用，内容不变时跳过 Label 赋值
+	_status_text_cache = text
 	_status_label.text = text
 
 
@@ -1788,6 +1799,7 @@ func _sync_axis_checks(cs: Dictionary) -> void:
 
 
 func _on_axis_swap_toggled(swapped: bool) -> void:
+	_mark_readout_dirty()
 	var map_node := _current_map_node()
 	if map_node == null:
 		return
@@ -1907,6 +1919,7 @@ func _on_del_calibration_point(index: int) -> void:
 
 
 func _refresh_coord_ui(map_node: MapNode, cs: Dictionary) -> void:
+	_mark_readout_dirty()  # 坐标映射变更，读数需强制重算
 	for key: String in _coord_spins:
 		var parts := key.split("_")
 		var arr: Array = cs.get(parts[0], [0.0, 0.0])
@@ -2114,6 +2127,15 @@ func _on_canvas_motion(world_pos: Vector2) -> void:
 					_set_brush_preview(_brush_stroke)
 
 
+var _pick_cache_pos := Vector2.INF
+var _pick_cache_zoom := 0.0
+var _pick_cache_result: ComponentNode = null
+var _readout_last_pos := Vector2.INF
+var _readout_dirty := false  # 坐标映射变更（标定/互换/撤销等）后置脏，强制下一帧重算
+
+func _mark_readout_dirty() -> void:
+	_readout_dirty = true
+
 func _update_coord_readout(world_pos: Vector2) -> void:
 	var map_node := _current_map_node()
 	if map_node == null:
@@ -2121,6 +2143,11 @@ func _update_coord_readout(world_pos: Vector2) -> void:
 	var cs: Dictionary = map_node.map_data.get("coordinate_system", {})
 	if not bool(cs.get("enabled", false)):
 		return
+	# 节流：鼠标未动且映射无变更时跳过（避免每帧字符串格式化 + dict 分配）
+	if world_pos == _readout_last_pos and not _readout_dirty:
+		return
+	_readout_last_pos = world_pos
+	_readout_dirty = false
 	var local := map_node.to_local(world_pos)
 	var game := _pixel_to_game(map_node, local)
 	_set_status("坐标：(%0.1f, %0.1f)" % [game.x, game.y])
@@ -3770,6 +3797,7 @@ func _begin_mutation(_action_name: String) -> void:
 
 ## 提交：把当前（已就地修改的）数据压入历史栈
 func _commit_mutation() -> void:
+	_mark_readout_dirty()
 	_history = _history.slice(0, _history_index + 1)
 	_history.append(project_data.duplicate(true))
 	_history_index = _history.size() - 1
@@ -3784,6 +3812,7 @@ func has_redo() -> bool:
 
 
 func _undo() -> void:
+	_mark_readout_dirty()
 	if not has_undo():
 		return
 	_history_index -= 1
@@ -3791,6 +3820,7 @@ func _undo() -> void:
 
 
 func _redo() -> void:
+	_mark_readout_dirty()
 	if not has_redo():
 		return
 	_history_index += 1
