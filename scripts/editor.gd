@@ -642,7 +642,9 @@ func _build_ui_panels() -> void:
 	_left_handle = _make_panel_handle("left")
 	_right_handle = _make_panel_handle("right")
 	_layout_panel_handles()
-	get_viewport().size_changed.connect(_layout_panel_handles)  # 窗口缩放时重排（不再每帧轮询）
+	# 窗口缩放时重排（不再每帧轮询）；重建面板会重复走到这里，需防重复连接
+	if not get_viewport().size_changed.is_connected(_layout_panel_handles):
+		get_viewport().size_changed.connect(_layout_panel_handles)
 
 
 ## 面板宽度拖拽条：贴在面板内缘，悬停显示左右箭头光标
