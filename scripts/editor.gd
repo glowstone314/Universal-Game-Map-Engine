@@ -44,7 +44,7 @@ var _tip_icon_items: Array = []
 var _tip_icon_index := -1
 
 # 项目图标库：从文件导入的图标自动入库；添加图标时先从库选择
-var _export_dialog: FileDialog
+var _export_dialog: FilePicker
 var _icon_lib_dialog: AcceptDialog
 var _icon_lib_grid: GridContainer
 var _icon_lib_size := 64.0  # 缩略图显示尺寸（滑块可调）
@@ -132,7 +132,7 @@ var _calib_py: SpinBox
 var _calib_pending_pixel := Vector2.ZERO
 var _coord_spins := {}  # "origin_0"/"origin_1"/... → SpinBox（原点像素，视觉锚点）
 var _axis_swap_check: CheckBox
-var _file_dialog: FileDialog
+var _file_dialog: FilePicker
 
 # 维度/地图管理 UI
 var _dim_option: OptionButton
@@ -392,13 +392,9 @@ func _build_dialogs() -> void:
 	add_child(_settings_dialog)
 
 	# 导出项目对话框（另存为）
-	_export_dialog = FileDialog.new()
-	_export_dialog.file_mode = FileDialog.FILE_MODE_SAVE_FILE
-	_export_dialog.access = FileDialog.ACCESS_FILESYSTEM
-	_export_dialog.use_native_dialog = false  # 与文件选择一致：自绘防被埋
-	_export_dialog.filters = PackedStringArray(["*.gmproj ; 项目包"])
-	_export_dialog.current_file = "项目.gmproj"
-	_export_dialog.title = "导出项目"
+	_export_dialog = FilePicker.new()  # 自绘 SAVE 对话框：拼音排序 + 不被埋
+	_export_dialog.dialog_title = "导出项目"
+	_export_dialog.set_filters(PackedStringArray(["*.gmproj ; 项目包"]))
 	_export_dialog.file_selected.connect(_on_export_path_selected)
 	add_child(_export_dialog)
 
@@ -3868,18 +3864,15 @@ func _after_mutation() -> void:
 func _open_file_dialog(purpose: String) -> void:
 	_file_purpose = purpose
 	if _file_dialog == null:
-		_file_dialog = FileDialog.new()
-		_file_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
-		_file_dialog.access = FileDialog.ACCESS_FILESYSTEM
-		_file_dialog.use_native_dialog = false  # 原生对话框会被其他窗口埋住，改用自绘（始终在主窗口内）
-		_file_dialog.filters = PackedStringArray([
+		_file_dialog = FilePicker.new()  # 自绘对话框：拼音排序 + 图片预览 + 不被埋
+		_file_dialog.set_filters(PackedStringArray([
 			"*.png ; PNG 图片",
 			"*.jpg, *.jpeg ; JPG 图片",
 			"*.webp ; WebP 图片",
-		])
+		]))
 		_file_dialog.file_selected.connect(_on_file_selected)
 		add_child(_file_dialog)
-	_file_dialog.popup_file_dialog()
+	_file_dialog.open_dialog()
 
 
 func _on_file_selected(path: String) -> void:
@@ -3985,8 +3978,7 @@ func _on_file_selected(path: String) -> void:
 func _on_export_project() -> void:
 	_save_now()
 	var proj_name := String(project_data.get("meta", {}).get("name", "项目"))
-	_export_dialog.current_file = "%s.gmproj" % proj_name
-	_export_dialog.popup_centered()
+	_export_dialog.save_dialog("%s.gmproj" % proj_name)
 
 
 func _on_export_path_selected(dest: String) -> void:

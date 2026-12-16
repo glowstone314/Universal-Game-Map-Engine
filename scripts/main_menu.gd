@@ -5,7 +5,7 @@ const EDITOR_SCENE := "res://scenes/editor.tscn"
 
 var _list_box: VBoxContainer
 var _root_box: VBoxContainer
-var _import_dialog: FileDialog
+var _import_dialog: FilePicker
 var _new_dialog: AcceptDialog
 var _name_input: LineEdit
 var _delete_target := ""
@@ -93,18 +93,15 @@ func _build_ui() -> void:
 	add_child(_new_dialog)
 
 	# 导入项目文件对话框
-	_import_dialog = FileDialog.new()
-	_import_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
-	_import_dialog.access = FileDialog.ACCESS_FILESYSTEM
-	_import_dialog.use_native_dialog = false  # 自绘，避免被其他窗口埋住
-	_import_dialog.filters = PackedStringArray(["*.gmproj ; 项目包", "*.zip ; 项目包(zip)"])
-	_import_dialog.title = "导入项目"
+	_import_dialog = FilePicker.new()  # 自绘对话框：拼音排序 + 不被埋
+	_import_dialog.dialog_title = "导入项目"
+	_import_dialog.set_filters(PackedStringArray(["*.gmproj ; 项目包", "*.zip ; 项目包(zip)"]))
 	_import_dialog.file_selected.connect(_on_import_file_selected)
 	add_child(_import_dialog)
 
 
 func _on_import_project() -> void:
-	_import_dialog.popup_centered()
+	_import_dialog.open_dialog()
 
 
 func _on_import_file_selected(path: String) -> void:

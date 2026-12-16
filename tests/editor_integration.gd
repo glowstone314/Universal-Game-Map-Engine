@@ -1056,6 +1056,68 @@ func _run() -> void:
 		"图标库格子背景为中灰")
 	editor._icon_lib_dialog.hide()
 
+	# 37. 文件选择对话框（FilePicker）：拼音排序 / 目录优先 / 过滤 / 图片预览 / 确认
+	editor._open_file_dialog("icon_add")  # 触发对话框懒创建（会弹出，测试直接驱动内部方法）
+	var picker: FilePicker = editor._file_dialog
+	_check(picker != null, "文件选择对话框为自绘 FilePicker")
+	# 拼音排序键：安(an) < 中(zhong)——Unicode 码点顺序相反（中 4E2D < 安 5B89）
+	_check(PinyinDB.sort_key("安徽") < PinyinDB.sort_key("中国"), "汉字按读音排序（an < zhong，码点顺序相反）")
+	_check(PinyinDB.sort_key("beijing") < PinyinDB.sort_key("上海"), "英文与汉字混合按读音排（b < shang）")
+	# 目录列举：临时目录 = 子目录 + 安.png + b.png + 中国.png + 忽略.txt
+	var tmp_dir: String = ProjectSettings.globalize_path("user://picker_test")
+	DirAccess.make_dir_recursive_absolute(tmp_dir)
+	DirAccess.make_dir_recursive_absolute(tmp_dir + "/子目录")
+	var img37 := Image.create(8, 8, false, Image.FORMAT_RGBA8)
+	img37.fill(Color(1.0, 0.0, 0.0))
+	img37.save_png(tmp_dir + "/中国.png")
+	img37.save_png(tmp_dir + "/安徽.png")
+	var f37 := FileAccess.open(tmp_dir + "/b.png", FileAccess.WRITE)
+	f37.store_8(0)
+	f37.close()
+	var f37b := FileAccess.open(tmp_dir + "/忽略.txt", FileAccess.WRITE)
+	f37b.store_8(0)
+	f37b.close()
+	picker.set_filters(PackedStringArray(["*.png ; 图片"]))
+	picker._navigate(tmp_dir)
+	var items37: Array = (picker._tree.get_root() as TreeItem).get_children()
+	var names37: Array = []
+	for it: TreeItem in items37:
+		names37.append(String(it.get_text(0)))
+	_check(names37 == ["子目录", "安徽.png", "b.png", "中国.png"],
+		"目录在前、文件按拼音排序、过滤掉非 png（实际 %s）" % str(names37))
+	# 选中 png → 预览纹理生成 + 记录选中路径；选中后确认 → 发 file_selected
+	var got_paths: Array = []  # lambda 按值捕获局部变量，用引用类型（数组）承接信号
+	picker.file_selected.connect(func(pp: String) -> void: got_paths.append(pp))
+	var png_item: TreeItem = items37[1]
+	png_item.select(0)
+	picker._on_tree_selected()
+	_check(String(png_item.get_meta("type")) == "file" and picker._preview_rect.texture != null, "选中图片生成预览纹理")
+	picker._on_confirmed()
+	_check((got_paths as Array).size() == 1 and String(got_paths[0]) == tmp_dir.path_join("安徽.png"),
+		"确认后发出选中文件路径")
+	# 非 png 选中 → 无预览
+	picker.set_filters(PackedStringArray())
+	picker._navigate(tmp_dir)
+	var all_items: Array = (picker._tree.get_root() as TreeItem).get_children()
+	for it: TreeItem in all_items:
+		if String(it.get_text(0)) == "忽略.txt":
+			it.select(0)
+			picker._on_tree_selected()
+	_check(picker._preview_rect.texture == null, "非图片文件无预览")
+	# 保存模式：文件名回填 + 确认发出完整路径
+	picker.save_dialog("导出.gmproj", tmp_dir)
+	picker._on_confirmed()
+	_check((got_paths as Array).size() == 2 and String(got_paths[1]) == tmp_dir.path_join("导出.gmproj"),
+		"保存模式确认发出 文件名+目录 路径")
+	picker.hide()
+	# 清理
+	DirAccess.remove_absolute(tmp_dir + "/安徽.png")
+	DirAccess.remove_absolute(tmp_dir + "/中国.png")
+	DirAccess.remove_absolute(tmp_dir + "/b.png")
+	DirAccess.remove_absolute(tmp_dir + "/忽略.txt")
+	DirAccess.remove_absolute(tmp_dir + "/子目录")
+	DirAccess.remove_absolute(tmp_dir)
+
 	# 清理
 	store.delete_project(pid)
 	if failures == 0:
