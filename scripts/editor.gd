@@ -155,7 +155,7 @@ var _jump_dim_ids: Array = []
 var _jump_map_ids: Array = []
 
 var _view_initialized := false
-var _file_purpose := ""  # "background" / "dim_background" / "icon_add" / "icon_replace" / "tip_icon_add" / "tip_icon_replace"
+var _file_purpose := ""  # "dim_background" / "icon_add" / "icon_replace" / "tip_icon_add" / "tip_icon_replace"
 var _icon_replace_items: Array = []
 var _icon_replace_index := -1
 
@@ -919,11 +919,7 @@ func _build_left_panel() -> void:
 	_map_scale.value_changed.connect(_on_map_transform_changed)
 	map_scale_row.add_child(_map_scale)
 	left_box.add_child(map_scale_row)
-	var map_img_btn := Button.new()
-	map_img_btn.text = "导入地图图片"
-	map_img_btn.tooltip_text = "导入当前地图的图片作为其背景"
-	map_img_btn.pressed.connect(_open_file_dialog.bind("background"))
-	left_box.add_child(map_img_btn)
+	# 「导入地图图片」已移除：多张背景图层（可调位置/旋转/缩放/图层位置）已覆盖其能力
 
 	# —— 背景图层（可多张，参考图体系）——
 	_section_header_into(left_box, "背景图层")
@@ -3826,7 +3822,7 @@ func _open_file_dialog(purpose: String) -> void:
 		_file_dialog = FileDialog.new()
 		_file_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 		_file_dialog.access = FileDialog.ACCESS_FILESYSTEM
-		_file_dialog.use_native_dialog = true
+		_file_dialog.use_native_dialog = false  # 原生对话框会被其他窗口埋住，改用自绘（始终在主窗口内）
 		_file_dialog.filters = PackedStringArray([
 			"*.png ; PNG 图片",
 			"*.jpg, *.jpeg ; JPG 图片",
@@ -3839,16 +3835,6 @@ func _open_file_dialog(purpose: String) -> void:
 
 func _on_file_selected(path: String) -> void:
 	match _file_purpose:
-		"background":
-			var rel := Store.import_image(project_id, path)
-			if rel == "":
-				push_error("背景导入失败：%s" % path)
-				return
-			var map_data := _current_map_data()
-			if map_data.is_empty():
-				return
-			map_data["background_image"] = rel
-			_current_map_node().set_background_image(rel)
 		"dim_background":
 			var rel2 := Store.import_image(project_id, path)
 			if rel2 == "":
