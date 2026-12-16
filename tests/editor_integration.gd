@@ -1118,6 +1118,127 @@ func _run() -> void:
 	DirAccess.remove_absolute(tmp_dir + "/子目录")
 	DirAccess.remove_absolute(tmp_dir)
 
+	# 38. 底部面板：折叠/分区/图文/图例扫描/跨图引用/预览组件列表
+	# （在全新维度上测试，避免更早用例的组件/图标干扰计数）
+	# 折叠切换
+	var collapsed_before: bool = editor._bottom_collapsed
+	editor._on_bottom_collapse_toggled()
+	_check(editor._bottom_collapsed != collapsed_before and bool(Store.get_editor_setting("bottom_panel_collapsed", false)) == editor._bottom_collapsed,
+		"底部面板可折叠且持久化")
+	editor._on_bottom_collapse_toggled()  # 恢复展开
+	editor._on_add_dimension()
+	await get_tree().process_frame
+	var dim38_id: String = editor.current_map_id  # 新维度自动建第一张地图并聚焦
+	_check((editor._current_map_data()["components"] as Array).is_empty(), "新维度地图干净")
+	# 添加区域
+	editor._on_bottom_add_region("text_image")
+	editor._on_bottom_add_region("legend")
+	var regions38: Array = editor._bottom_regions_data()
+	_check(regions38.size() == 2, "添加图文+图例两个区域")
+	var region38a: Dictionary = regions38[0]
+	var region38b: Dictionary = regions38[1]
+	_check(String(region38b["type"]) == "legend" and editor._bottom_sel_id == String(region38b["id"]),
+		"新区域自动选中")
+	# 图文：文本增改 + 图片（文件导入自动入库）
+	editor._on_bottom_add_text(region38a)
+	editor._on_bottom_text_submitted("补给点说明", region38a, 0)
+	_check(String(((region38a["texts"] as Array)[0] as Dictionary)["content"]) == "补给点说明", "区域文本增改")
+	var img38 := Image.create(6, 6, false, Image.FORMAT_RGBA8)
+	img38.fill(Color(0.9, 0.7, 0.1))
+	var src38 := ProjectSettings.globalize_path("user://bottom_region_img.png")
+	img38.save_png(src38)
+	editor._select_bottom_region(String(region38a["id"]))
+	editor._file_purpose = "region_img_add"
+	editor._on_file_selected(src38)
+	_check((region38a["images"] as Array).size() == 1, "区域图片添加（文件导入）")
+	# 组件：A 主图标 ×2（其一命名"补给站"）、B 主图标 ×1、无图标 ×1
+	var imgA := Image.create(6, 6, false, Image.FORMAT_RGBA8)
+	imgA.fill(Color(1.0, 0.0, 0.0))
+	var srcA := ProjectSettings.globalize_path("user://legend_icon_a.png")
+	imgA.save_png(srcA)
+	var imgB := Image.create(6, 6, false, Image.FORMAT_RGBA8)
+	imgB.fill(Color(0.0, 0.0, 1.0))
+	var srcB := ProjectSettings.globalize_path("user://legend_icon_b.png")
+	imgB.save_png(srcB)
+	editor._place_component_from_pending(Vector2(300.0, 300.0))
+	var compA1_id: String = String(editor.selected_node.comp_data["id"])
+	editor._add_text()
+	editor._on_text_submitted("补给站", editor.selected_node.comp_data["texts"], 0)
+	editor._file_purpose = "icon_add"
+	editor._on_file_selected(srcA)
+	editor._place_component_from_pending(Vector2(360.0, 300.0))
+	var compA2_id: String = String(editor.selected_node.comp_data["id"])
+	editor._file_purpose = "icon_add"
+	editor._on_file_selected(srcA)
+	editor._place_component_from_pending(Vector2(420.0, 300.0))
+	var compB_id: String = String(editor.selected_node.comp_data["id"])
+	editor._file_purpose = "icon_add"
+	editor._on_file_selected(srcB)
+	editor._place_component_from_pending(Vector2(480.0, 300.0))
+	# 一键读取主图标：A 两个同路径去重为 1 条 + B 1 条 = 2 条；无图标组件跳过
+	editor._select_bottom_region(String(region38b["id"]))
+	_check(editor._legend_items_for(region38b).is_empty(), "扫描前图例为空")
+	editor._on_legend_scan(region38b)
+	var legend_items: Array = editor._legend_items_for(region38b)
+	_check(legend_items.size() == 2, "一键读取主图标去重（%d 条）" % legend_items.size())
+	# 修改说明
+	editor._on_legend_desc_submitted("补给类", dim38_id, 0)
+	_check(String((legend_items[0] as Dictionary)["desc"]) == "补给类", "图例说明可修改")
+	# 跨地图引用图例：新建一张图塞条目，图例区域指向它
+	editor._on_add_map()
+	await get_tree().process_frame
+	var map38_id: String = editor.current_map_id
+	var map38_data: Dictionary = editor._current_map_data()
+	if not map38_data.has("legend"):
+		map38_data["legend"] = Store.new_legend_data()
+	((map38_data["legend"] as Dictionary)["items"] as Array).append(Store.new_legend_item("assets/other.png", "外部图例"))
+	# 回到图例区域所在地图（新维度第一张）
+	editor._on_map_selected(0)
+	await get_tree().process_frame
+	editor._select_bottom_region(String(region38b["id"]))
+	var map_ids38: Array = _collect_map_ids(editor)
+	var map38_idx := map_ids38.find(map38_id) + 1
+	editor._on_bottom_source_selected(map38_idx, region38b, map_ids38)
+	var items_src: Array = editor._legend_items_for(region38b)
+	_check(items_src.size() == 1 and String((items_src[0] as Dictionary)["desc"]) == "外部图例",
+		"图例区域可调用其他地图的图例")
+	_check(editor._legend_owner_map_id(region38b) == map38_id, "来源地图正确")
+	# 切回本地图例并预览测试
+	editor._on_bottom_source_selected(0, region38b, map_ids38)
+	_check(editor._legend_items_for(region38b).size() == 2, "切回本地图例")
+	editor._set_preview_mode(true)
+	var comp_a1_icon: String = _comp_main_icon(editor, dim38_id, compA1_id)
+	var item_a: Dictionary = {}
+	for it: Dictionary in editor._legend_items_for(region38b):
+		if String(it["icon_path"]) == comp_a1_icon:
+			item_a = it
+			break
+	_check(not item_a.is_empty(), "找到 A 图标图例条目")
+	editor._on_legend_item_clicked(dim38_id, item_a)
+	_check(editor._right_panel.visible and editor._legend_list_active, "预览点击图例显示右侧组件列表")
+	var comps38: Array = editor._components_with_main_icon(dim38_id, comp_a1_icon)
+	_check(comps38.size() == 2 and String((comps38[0] as Dictionary)["name"]) == "补给站",
+		"组件列表按主图标过滤且名称取第一个文本")
+	# 点击条目 → 飞行到组件
+	var map_node38: MapNode = editor._current_map_node()
+	var expect38: Vector2 = map_node38.to_global(Geo.vec2(_comp_pos(editor, dim38_id, compA1_id)))
+	editor._goto_legend_component(dim38_id, compA1_id)
+	await get_tree().create_timer(0.9).timeout
+	_check(editor.camera.global_position.distance_to(expect38) < 5.0,
+		"点击条目飞行到组件位置（%s ≈ %s）" % [editor.camera.global_position, expect38])
+	editor._on_legend_list_close()
+	_check(not editor._right_panel.visible and not editor._legend_list_active, "关闭列表恢复预览面板隐藏")
+	editor._set_preview_mode(false)
+	await get_tree().process_frame
+	# 分区拖宽：ratio 和不变、单调移动
+	editor._bottom_drag_idx = 1
+	editor._bottom_drag_pair = Vector2(1.0, 1.0)
+	var sum_before: float = float(regions38[0]["ratio"]) + float(regions38[1]["ratio"])
+	editor._bottom_apply_drag(1, 80.0)
+	var sum_after: float = float(regions38[0]["ratio"]) + float(regions38[1]["ratio"])
+	_check(absf(sum_after - sum_before) < 0.001 and float(regions38[0]["ratio"]) > float(regions38[1]["ratio"]),
+		"分隔条拖拽调整相邻区域宽度（总和守恒）")
+
 	# 清理
 	store.delete_project(pid)
 	if failures == 0:
@@ -1126,3 +1247,55 @@ func _run() -> void:
 	else:
 		print("INTEGRATION RESULT: %d FAILURES" % failures)
 		get_tree().quit(1)
+
+
+func _current_map_id_ok(ed: Node) -> String:
+	return ed.current_map_id
+
+
+func _first_map_id(ed: Node) -> String:
+	return String(((ed.project_data["dimensions"] as Array)[0]["maps"] as Array)[0]["id"])
+
+
+func _find_map_index_by_id(ed: Node, map_id: String) -> int:
+	var maps: Array = (ed.project_data["dimensions"] as Array)[0]["maps"]
+	for i in maps.size():
+		if String((maps[i] as Dictionary)["id"]) == map_id:
+			return i
+	return 0
+
+
+func _collect_map_ids(ed: Node) -> Array:
+	var out: Array = []
+	for d: Dictionary in ed.project_data["dimensions"]:
+		for m: Dictionary in d["maps"]:
+			out.append(String(m["id"]))
+	return out
+
+
+func _find_map_data(ed: Node, map_id: String) -> Dictionary:
+	for d: Dictionary in ed.project_data["dimensions"]:
+		for m: Dictionary in d["maps"]:
+			if String(m["id"]) == map_id:
+				return m
+	return {}
+
+
+func _legend_items_of_map(ed: Node, map_id: String) -> Array:
+	var md: Dictionary = _find_map_data(ed, map_id)
+	return (md["legend"] as Dictionary)["items"]
+
+
+func _comp_pos(ed: Node, map_id: String, comp_id: String) -> Array:
+	for c: Dictionary in (_find_map_data(ed, map_id)["components"] as Array):
+		if String(c["id"]) == comp_id:
+			return c["position"]
+	return [0.0, 0.0]
+
+
+func _comp_main_icon(ed: Node, map_id: String, comp_id: String) -> String:
+	for c: Dictionary in (_find_map_data(ed, map_id)["components"] as Array):
+		if String(c["id"]) == comp_id:
+			var icons: Array = c["icons"]
+			return String((icons[0] as Dictionary)["path"]) if not icons.is_empty() else "<无>"
+	return "<未找到>"

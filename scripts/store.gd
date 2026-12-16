@@ -509,10 +509,41 @@ func new_map_data(map_name: String, pos: Vector2) -> Dictionary:
 		"reference_images": [],  # 参考图 [{id, path, opacity, position, rotation, scale, visible}]
 		"regions": [],
 		"components": [],
+		"legend": {"items": []},      # 地图图例栏 [{id, icon_path, desc}]（主图标 → 说明）
+		"bottom_panel": {"regions": []},  # 底部面板区域（图文/图例，横向排列可调宽）
 	}
 
 
 ## 参考图：叠在地图上的辅助图（如游戏截图），可调透明度/位置/缩放/旋转
+# ---------- 底部面板 / 图例 ----------
+
+## 底部面板区域：kind = "text_image"（图文）/ "legend"（图例）
+func new_bottom_region(kind: String) -> Dictionary:
+	var r := {"id": gen_id("br"), "type": kind, "ratio": 1.0}
+	if kind == "text_image":
+		r["texts"] = []
+		r["images"] = []
+	else:
+		r["source_map_id"] = ""  # 空 = 本地图例；否则调用其他地图的图例
+	return r
+
+
+func new_bottom_text(content: String) -> Dictionary:
+	return {"id": gen_id("btx"), "content": content}
+
+
+func new_legend_item(icon_path: String, desc: String) -> Dictionary:
+	return {"id": gen_id("li"), "icon_path": icon_path, "desc": desc}
+
+
+func new_bottom_region_data() -> Dictionary:
+	return {"regions": []}
+
+
+func new_legend_data() -> Dictionary:
+	return {"items": []}
+
+
 func new_reference_image(path: String) -> Dictionary:
 	return {
 		"id": gen_id("ref"),

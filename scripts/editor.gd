@@ -48,6 +48,25 @@ var _export_dialog: FilePicker
 var _icon_lib_dialog: AcceptDialog
 var _icon_lib_grid: GridContainer
 var _icon_lib_size := 64.0  # 缩略图显示尺寸（滑块可调）
+
+# 底部面板：可折叠；编辑模式划分为多个矩形区域（横向排列、可拖拽调宽）
+var _bottom_panel: PanelContainer
+var _bottom_header: HBoxContainer
+var _bottom_collapse_btn: Button
+var _bottom_add_text_region_btn: Button
+var _bottom_add_legend_btn: Button
+var _bottom_regions_box: HBoxContainer
+var _bottom_collapsed := false
+var _bottom_sel_id := ""          # 编辑模式下选中的区域 id
+var _bottom_drag_idx := -1        # 分隔条下标（区域 i 与 i+1 之间）
+var _bottom_drag_x := 0.0
+var _bottom_drag_pair := Vector2.ZERO  # 拖拽开始时两侧区域的 ratio
+var _legend_list_active := false  # 预览下图例点击后的组件列表（右面板）
+var _legend_list_map_id := ""
+var _legend_list_icon := ""
+const BOTTOM_H := 190.0
+const BOTTOM_H_COLLAPSED := 30.0
+const BOTTOM_REGION_MIN_RATIO := 0.08
 var _icon_lib_target := ""  # 添加目标："comp"（组件图标）/ "tip"（注释图标）/ "tpl"（模板图标）
 
 # 面板宽度拖拽
@@ -302,6 +321,8 @@ func _refresh_all() -> void:
 		_refresh_calib_list()
 	_refresh_ref_list()
 	_sync_map_ui()
+	_rebuild_bottom_panel()
+	_layout_bottom_panel()
 	_rebuild_inspector()
 	_refresh_templates()
 
@@ -590,6 +611,27 @@ func _on_icon_lib_pick(index: int) -> void:
 			tpl["icons"].append(Store.new_icon_item(rel))
 			_commit_mutation()
 			_after_mutation()
+		"region":
+			var region_r := _bottom_region_by_id(_bottom_sel_id)
+			if region_r.is_empty():
+				_set_status("先在底部面板选中一个图文区域")
+				return
+			_begin_mutation("添加区域图片")
+			(region_r["images"] as Array).append(rel)
+			_commit_mutation()
+			_after_mutation()
+		"legend_item":
+			var owner_id := _legend_owner_map_id(_bottom_region_by_id(_bottom_sel_id))
+			var map_data_l := _find_map_data_by_id(owner_id)
+			if map_data_l.is_empty():
+				return
+			if not map_data_l.has("legend"):
+				map_data_l["legend"] = Store.new_legend_data()
+			_begin_mutation("添加图例条目")
+			((map_data_l["legend"] as Dictionary)["items"] as Array).append(
+				Store.new_legend_item(rel, rel.get_file().get_basename()))
+			_commit_mutation()
+			_after_mutation()
 	_icon_lib_dialog.hide()
 
 
@@ -652,6 +694,7 @@ func _build_ui_panels() -> void:
 	_build_left_panel()
 	_build_right_panel()
 	_build_statusbar()
+	_build_bottom_panel()
 	_left_handle = _make_panel_handle("left")
 	_right_handle = _make_panel_handle("right")
 	_layout_panel_handles()
@@ -1993,6 +2036,9 @@ func _set_preview_mode(on: bool) -> void:
 	camera.set_left_pan(false)
 	_cancel_tool_progress()
 	_clear_selection()
+	_legend_list_active = false
+	_rebuild_bottom_panel()
+	_layout_bottom_panel()
 	if on:
 		_set_status("预览模式：滚轮缩放 / 左键或中键拖拽 / 右键旋转 / 点击绿色跳转标记导航（Esc 返回编辑）")
 	else:
@@ -2874,6 +2920,7 @@ func _clear_selection() -> void:
 	selected_region = {}
 	_selected_region_map = null
 	_selected_ref_id = ""
+	_bottom_sel_id = ""
 
 
 func _select_by_id(comp_id: String) -> void:
@@ -2909,6 +2956,9 @@ func _rebuild_inspector() -> void:
 		_inspector_box.remove_child(child)
 		child.queue_free()
 
+	if _legend_list_active:
+		_build_legend_list_inspector()
+		return
 	if not _editing_template_id.is_empty() and not _template_by_id(_editing_template_id).is_empty():
 		_build_template_editor()
 	elif selected_node != null and is_instance_valid(selected_node):
@@ -3855,6 +3905,7 @@ func _after_mutation() -> void:
 	var layer := _region_layer()
 	if layer != null:
 		layer.queue_redraw()
+	_rebuild_bottom_panel()
 	_rebuild_inspector()
 	_rebuild_tip_card()
 
@@ -3961,6 +4012,19 @@ func _on_file_selected(path: String) -> void:
 			Store.upsert_icon_library(project_data, rel8)
 			Store.save_project(project_id, project_data)  # 立即落库（对话框打开期间不依赖编辑器保存）
 			_refresh_icon_lib()
+		"region_img_add":
+			var rel9 := Store.import_image(project_id, path)
+			if rel9 == "":
+				push_error("区域图片导入失败：%s" % path)
+				return
+			var region9 := _bottom_region_by_id(_bottom_sel_id)
+			if region9.is_empty():
+				return
+			_begin_mutation("添加区域图片")
+			(region9["images"] as Array).append(rel9)
+			_commit_mutation()
+			Store.upsert_icon_library(project_data, rel9)
+			_after_mutation()
 		"tip_icon_replace":
 			var rel6 := Store.import_image(project_id, path)
 			if rel6 == "":
@@ -4037,3 +4101,617 @@ func _current_map_node() -> MapNode:
 func _region_layer() -> RegionLayer:
 	var map_node := _current_map_node()
 	return map_node.region_layer if map_node != null else null
+
+
+# ---------- 底部面板（图文/图例区域，可折叠、可分区调宽） ----------
+
+func _build_bottom_panel() -> void:
+	_bottom_panel = PanelContainer.new()
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 4)
+
+	_bottom_header = HBoxContainer.new()
+	_bottom_header.add_theme_constant_override("separation", 6)
+	_bottom_collapse_btn = Button.new()
+	_bottom_collapse_btn.focus_mode = Control.FOCUS_NONE
+	_bottom_collapse_btn.pressed.connect(_on_bottom_collapse_toggled)
+	_bottom_header.add_child(_bottom_collapse_btn)
+	_bottom_add_text_region_btn = Button.new()
+	_bottom_add_text_region_btn.text = "+ 图文区域"
+	_bottom_add_text_region_btn.tooltip_text = "在底部面板添加一个图文区域（文字 + 图片）"
+	_bottom_add_text_region_btn.pressed.connect(_on_bottom_add_region.bind("text_image"))
+	_bottom_header.add_child(_bottom_add_text_region_btn)
+	_bottom_add_legend_btn = Button.new()
+	_bottom_add_legend_btn.text = "+ 图例区域"
+	_bottom_add_legend_btn.tooltip_text = "添加图例区域：展示主图标 → 说明（预览下点图标可列出对应组件）"
+	_bottom_add_legend_btn.pressed.connect(_on_bottom_add_region.bind("legend"))
+	_bottom_header.add_child(_bottom_add_legend_btn)
+	_bottom_header.add_child(_hint_label("编辑：点击区域选中后右侧编辑；拖区域间隙调宽度"))
+	v.add_child(_bottom_header)
+
+	_bottom_regions_box = HBoxContainer.new()
+	_bottom_regions_box.add_theme_constant_override("separation", 4)
+	_bottom_regions_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	v.add_child(_bottom_regions_box)
+
+	_bottom_panel.add_child(v)
+	_ui_root.add_child(_bottom_panel)
+	_bottom_collapsed = bool(Store.get_editor_setting("bottom_panel_collapsed", false))
+	_rebuild_bottom_panel()
+
+
+func _on_bottom_collapse_toggled() -> void:
+	_bottom_collapsed = not _bottom_collapsed
+	Store.set_editor_setting("bottom_panel_collapsed", _bottom_collapsed)
+	_rebuild_bottom_panel()
+	_layout_bottom_panel()
+
+
+## 底部面板布局：贴在状态栏上方；编辑模式避让左右面板，预览全宽
+func _layout_bottom_panel() -> void:
+	if _bottom_panel == null:
+		return
+	var h := BOTTOM_H_COLLAPSED if _bottom_collapsed else BOTTOM_H
+	_bottom_panel.anchor_left = 0.0
+	_bottom_panel.anchor_top = 1.0
+	_bottom_panel.anchor_right = 1.0
+	_bottom_panel.anchor_bottom = 1.0
+	_bottom_panel.offset_left = 0.0 if preview_mode else _panel_left_width
+	_bottom_panel.offset_right = 0.0 if preview_mode else -_panel_right_width
+	_bottom_panel.offset_bottom = -32.0
+	_bottom_panel.offset_top = -32.0 - h
+
+
+func _bottom_regions_data() -> Array:
+	var map_data := _current_map_data()
+	if map_data.is_empty():
+		return []
+	if not map_data.has("bottom_panel"):
+		map_data["bottom_panel"] = Store.new_bottom_region_data()
+	return (map_data["bottom_panel"] as Dictionary).get("regions", [])
+
+
+func _bottom_region_by_id(region_id: String) -> Dictionary:
+	if region_id == "":
+		return {}
+	for r: Dictionary in _bottom_regions_data():
+		if String(r.get("id", "")) == region_id:
+			return r
+	return {}
+
+
+func _rebuild_bottom_panel() -> void:
+	if _bottom_panel == null:
+		return
+	_bottom_collapse_btn.text = "▸ 展开底部面板" if _bottom_collapsed else "▾ 收起底部面板"
+	var edit_visible: bool = not preview_mode and not _bottom_collapsed
+	_bottom_add_text_region_btn.visible = edit_visible
+	_bottom_add_legend_btn.visible = edit_visible
+	for c in _bottom_regions_box.get_children():
+		_bottom_regions_box.remove_child(c)
+		c.queue_free()
+	if _bottom_collapsed:
+		return
+	var regions: Array = _bottom_regions_data()
+	if regions.is_empty():
+		var empty := Label.new()
+		empty.text = "（底部面板为空：用上方按钮添加图文/图例区域）" if not preview_mode else "（无内容）"
+		empty.modulate = Color(1, 1, 1, 0.5)
+		_bottom_regions_box.add_child(empty)
+		return
+	var avail := maxf(_bottom_regions_box.size.x, 320.0)
+	var total_ratio := 0.0
+	for r: Dictionary in regions:
+		total_ratio += maxf(float(r.get("ratio", 1.0)), BOTTOM_REGION_MIN_RATIO)
+	if total_ratio <= 0.0:
+		total_ratio = 1.0
+	for i in regions.size():
+		var region: Dictionary = regions[i]
+		if i > 0:
+			_bottom_regions_box.add_child(_make_bottom_divider(i))
+		_bottom_regions_box.add_child(_make_bottom_region_panel(region,
+			avail * maxf(float(region.get("ratio", 1.0)), BOTTOM_REGION_MIN_RATIO) / total_ratio))
+
+
+## 区域间的分隔条：拖拽调整相邻两区域宽度（实时写数据，不进历史）
+func _make_bottom_divider(index: int) -> Control:
+	var h := ColorRect.new()
+	h.color = Color(1.0, 1.0, 1.0, 0.15)
+	h.custom_minimum_size = Vector2(6, 0)
+	h.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	h.mouse_default_cursor_shape = Control.CURSOR_HSIZE
+	h.gui_input.connect(_on_bottom_divider_input.bind(index))
+	return h
+
+
+func _on_bottom_divider_input(event: InputEvent, index: int) -> void:
+	if event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+		if (event as InputEventMouseButton).pressed:
+			var regions := _bottom_regions_data()
+			if index < 1 or index >= regions.size():
+				return
+			_bottom_drag_idx = index
+			_bottom_drag_x = (_bottom_regions_box.get_global_transform() * (event as InputEventMouseButton).position).x
+			_bottom_drag_pair = Vector2(
+				float((regions[index - 1] as Dictionary).get("ratio", 1.0)),
+				float((regions[index] as Dictionary).get("ratio", 1.0)))
+		elif _bottom_drag_idx >= 0:
+			_bottom_drag_idx = -1
+			Store.save_project(project_id, project_data)  # 拖拽结束落盘（同面板宽度，实时调参不进历史）
+	elif event is InputEventMouseMotion and _bottom_drag_idx >= 0:
+		var gx: float = (_bottom_regions_box.get_global_transform() * (event as InputEventMouseMotion).position).x
+		_bottom_apply_drag(_bottom_drag_idx, gx - _bottom_drag_x)
+
+
+## 拖拽核心（独立成方法便于测试）：保持两区域 ratio 和不变，最小宽度钳制
+func _bottom_apply_drag(index: int, dx: float) -> void:
+	var regions := _bottom_regions_data()
+	if index < 1 or index >= regions.size():
+		return
+	var box_w := maxf(_bottom_regions_box.size.x, 320.0)
+	var pair_sum: float = _bottom_drag_pair.x + _bottom_drag_pair.y
+	var r_left: float = clampf(_bottom_drag_pair.x + dx / box_w, BOTTOM_REGION_MIN_RATIO, pair_sum - BOTTOM_REGION_MIN_RATIO)
+	var left: Dictionary = regions[index - 1]
+	var right: Dictionary = regions[index]
+	left["ratio"] = r_left
+	right["ratio"] = pair_sum - r_left
+	_rebuild_bottom_panel()
+
+
+func _make_bottom_region_panel(region: Dictionary, width: float) -> PanelContainer:
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size = Vector2(maxf(width, 60.0), 0)
+	panel.tooltip_text = "点击选中区域（右侧编辑）" if not preview_mode else ""
+	var selected: bool = String(region.get("id", "")) == _bottom_sel_id
+	if selected:
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(1, 1, 1, 0.05)
+		sb.border_color = Color(0.4, 0.8, 1.0)
+		sb.set_border_width_all(2)
+		panel.add_theme_stylebox_override("panel", sb)
+	panel.gui_input.connect(_on_bottom_region_gui_input.bind(region))
+	var kind := String(region.get("type", "text_image"))
+	if kind == "legend":
+		panel.add_child(_make_legend_region_content(region))
+	else:
+		panel.add_child(_make_text_image_region_content(region))
+	return panel
+
+
+func _on_bottom_region_gui_input(event: InputEvent, region: Dictionary) -> void:
+	if event is InputEventMouseButton and (event as InputEventMouseButton).pressed \
+			and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT \
+			and not preview_mode:
+		_select_bottom_region(String(region.get("id", "")))
+
+
+func _select_bottom_region(region_id: String) -> void:
+	_clear_selection()
+	_bottom_sel_id = region_id
+	_rebuild_bottom_panel()
+	_rebuild_inspector()
+
+
+func _on_bottom_add_region(kind: String) -> void:
+	_begin_mutation("添加底部区域")
+	var regions := _bottom_regions_data()
+	var region := Store.new_bottom_region(kind)
+	regions.append(region)
+	_commit_mutation()
+	_after_mutation()
+	_bottom_sel_id = String(region["id"])
+	_rebuild_inspector()
+	_set_status("已添加%s区域（右侧编辑内容）" % ("图例" if kind == "legend" else "图文"))
+
+
+func _on_bottom_region_delete() -> void:
+	var region := _bottom_region_by_id(_bottom_sel_id)
+	if region.is_empty():
+		return
+	_begin_mutation("删除底部区域")
+	_bottom_regions_data().erase(region)
+	_commit_mutation()
+	_bottom_sel_id = ""
+	_after_mutation()
+
+
+# ---------- 区域内容渲染 ----------
+
+func _make_text_image_region_content(region: Dictionary) -> Control:
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 4)
+	var imgs_row := HBoxContainer.new()
+	imgs_row.add_theme_constant_override("separation", 4)
+	for img_path: String in region.get("images", []):
+		var tr := TextureRect.new()
+		tr.texture = Store.load_texture_from_project(project_id, img_path)
+		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		tr.custom_minimum_size = Vector2(48, 48)
+		imgs_row.add_child(tr)
+	if not (region.get("images", []) as Array).is_empty():
+		v.add_child(imgs_row)
+	for t: Dictionary in region.get("texts", []):
+		var lbl := Label.new()
+		lbl.text = String(t.get("content", ""))
+		lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		v.add_child(lbl)
+	if (region.get("texts", []) as Array).is_empty() and (region.get("images", []) as Array).is_empty():
+		var hint := Label.new()
+		hint.text = "（空图文区域）"
+		hint.modulate = Color(1, 1, 1, 0.4)
+		v.add_child(hint)
+	return v
+
+
+## 图例区域的拥有地图（source_map_id 指向其他地图时显示其图例）
+func _legend_owner_map_id(region: Dictionary) -> String:
+	var src := String(region.get("source_map_id", ""))
+	if src != "" and not _find_map_data_by_id(src).is_empty():
+		return src
+	return current_map_id
+
+
+func _find_map_data_by_id(map_id: String) -> Dictionary:
+	for d: Dictionary in project_data.get("dimensions", []):
+		for m: Dictionary in d.get("maps", []):
+			if String(m.get("id", "")) == map_id:
+				return m
+	return {}
+
+
+## 区域显示的图例条目（拥有地图的 legend.items）
+func _legend_items_for(region: Dictionary) -> Array:
+	var map_data := _find_map_data_by_id(_legend_owner_map_id(region))
+	if map_data.is_empty():
+		return []
+	var legend: Variant = map_data.get("legend")
+	if not (legend is Dictionary):
+		return []
+	return (legend as Dictionary).get("items", [])
+
+
+func _make_legend_region_content(region: Dictionary) -> Control:
+	var flow := HFlowContainer.new()
+	flow.add_theme_constant_override("h_separation", 10)
+	flow.add_theme_constant_override("v_separation", 4)
+	var items: Array = _legend_items_for(region)
+	if items.is_empty():
+		var hint := Label.new()
+		hint.text = "（空图例：选中后右侧添加条目或一键读取地图主图标）" if not preview_mode else "（无图例）"
+		hint.modulate = Color(1, 1, 1, 0.4)
+		flow.add_child(hint)
+		return flow
+	var owner_id := _legend_owner_map_id(region)
+	for item: Dictionary in items:
+		var btn := Button.new()
+		btn.focus_mode = Control.FOCUS_NONE
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 4)
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var tr := TextureRect.new()
+		tr.texture = Store.load_texture_from_project(project_id, String(item.get("icon_path", "")))
+		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		tr.custom_minimum_size = Vector2(32, 32)
+		tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(tr)
+		var lbl := Label.new()
+		lbl.text = String(item.get("desc", ""))
+		lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(lbl)
+		btn.add_child(row)
+		if preview_mode:
+			btn.tooltip_text = "点击列出地图上所有使用该主图标的组件"
+			btn.pressed.connect(_on_legend_item_clicked.bind(owner_id, item))
+		else:
+			btn.tooltip_text = "点击选中此图例区域（右侧编辑）"
+			btn.pressed.connect(_select_bottom_region.bind(String(region.get("id", ""))))
+		flow.add_child(btn)
+	return flow
+
+
+# ---------- 图例数据操作 ----------
+
+## 一键读取：把拥有地图上所有组件的主图标（icons[0]）去重登记进图例
+func _on_legend_scan(region: Dictionary) -> void:
+	var owner_id := _legend_owner_map_id(region)
+	var map_data := _find_map_data_by_id(owner_id)
+	if map_data.is_empty():
+		return
+	if not map_data.has("legend"):
+		map_data["legend"] = Store.new_legend_data()
+	var items: Array = (map_data["legend"] as Dictionary)["items"]
+	var existing := {}
+	for it: Dictionary in items:
+		existing[String(it.get("icon_path", ""))] = true
+	_begin_mutation("读取地图主图标")
+	var added := 0
+	for c: Dictionary in map_data.get("components", []):
+		var icons: Array = c.get("icons", [])
+		if icons.is_empty():
+			continue
+		var icon_path := String((icons[0] as Dictionary).get("path", ""))
+		if icon_path == "" or existing.has(icon_path):
+			continue
+		existing[icon_path] = true
+		items.append(Store.new_legend_item(icon_path, icon_path.get_file().get_basename()))
+		added += 1
+	_commit_mutation()
+	_after_mutation()
+	_set_status("已读取 %d 个主图标进图例" % added)
+
+
+func _on_legend_del_item(owner_map_id: String, index: int) -> void:
+	var map_data := _find_map_data_by_id(owner_map_id)
+	if map_data.is_empty() or not map_data.has("legend"):
+		return
+	var items: Array = (map_data["legend"] as Dictionary)["items"]
+	if index < 0 or index >= items.size():
+		return
+	_begin_mutation("删除图例条目")
+	items.remove_at(index)
+	_commit_mutation()
+	_after_mutation()
+
+
+func _on_legend_desc_submitted(new_desc: String, owner_map_id: String, index: int) -> void:
+	var map_data := _find_map_data_by_id(owner_map_id)
+	if map_data.is_empty() or not map_data.has("legend"):
+		return
+	var items: Array = (map_data["legend"] as Dictionary)["items"]
+	if index < 0 or index >= items.size():
+		return
+	_begin_mutation("修改图例说明")
+	(items[index] as Dictionary)["desc"] = new_desc
+	_commit_mutation()
+	_after_mutation()
+
+
+# ---------- 底部区域检查器 ----------
+
+func _build_bottom_region_inspector() -> bool:
+	var region := _bottom_region_by_id(_bottom_sel_id)
+	if region.is_empty():
+		_bottom_sel_id = ""
+		return false
+	var kind := String(region.get("type", "text_image"))
+
+	var title := Label.new()
+	title.text = "底部区域（%s）" % ("图例" if kind == "legend" else "图文")
+	title.add_theme_font_size_override("font_size", _fs(18))
+	_inspector_box.add_child(title)
+	_inspector_box.add_child(_del_button(_on_bottom_region_delete))
+
+	if kind == "legend":
+		_build_legend_region_inspector(region)
+	else:
+		_build_text_image_region_inspector(region)
+	return true
+
+
+func _build_text_image_region_inspector(region: Dictionary) -> void:
+	_section_header_into(_inspector_box, "文本")
+	var texts: Array = region.get("texts", [])
+	for i in texts.size():
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 4)
+		var edit := LineEdit.new()
+		edit.text = String((texts[i] as Dictionary).get("content", ""))
+		edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		edit.text_submitted.connect(_on_bottom_text_submitted.bind(region, i))
+		row.add_child(edit)
+		row.add_child(_del_button(_on_bottom_del_text.bind(region, i)))
+		_inspector_box.add_child(row)
+	var add_text_btn := Button.new()
+	add_text_btn.text = "+ 添加文本"
+	add_text_btn.pressed.connect(_on_bottom_add_text.bind(region))
+	_inspector_box.add_child(add_text_btn)
+
+	_section_header_into(_inspector_box, "图片")
+	var images: Array = region.get("images", [])
+	for i in images.size():
+		var row2 := HBoxContainer.new()
+		row2.add_theme_constant_override("separation", 4)
+		var name_lbl := Label.new()
+		name_lbl.text = String(images[i]).get_file()
+		name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		name_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		row2.add_child(name_lbl)
+		row2.add_child(_del_button(_on_bottom_del_image.bind(region, i)))
+		_inspector_box.add_child(row2)
+	var img_btn_row := HBoxContainer.new()
+	img_btn_row.add_theme_constant_override("separation", 4)
+	var lib_btn := Button.new()
+	lib_btn.text = "+ 从图标库选择"
+	lib_btn.pressed.connect(_open_icon_lib.bind("region"))
+	img_btn_row.add_child(lib_btn)
+	var file_btn := Button.new()
+	file_btn.text = "+ 从文件添加"
+	file_btn.pressed.connect(_open_file_dialog.bind("region_img_add"))
+	img_btn_row.add_child(file_btn)
+	_inspector_box.add_child(img_btn_row)
+
+
+func _build_legend_region_inspector(region: Dictionary) -> void:
+	_section_header_into(_inspector_box, "图例来源")
+	var map_ids: Array = []
+	var source_opt := OptionButton.new()
+	source_opt.add_item("本地图例")
+	var cur_idx := 0
+	for d: Dictionary in project_data.get("dimensions", []):
+		for m: Dictionary in d.get("maps", []):
+			var mid := String(m.get("id", ""))
+			map_ids.append(mid)
+			source_opt.add_item("%s / %s" % [String(d.get("name", "")), String(m.get("name", ""))])
+			if mid == String(region.get("source_map_id", "")):
+				cur_idx = map_ids.size()
+	source_opt.select(cur_idx)
+	source_opt.item_selected.connect(_on_bottom_source_selected.bind(region, map_ids))
+	_inspector_box.add_child(source_opt)
+
+	var owner_id := _legend_owner_map_id(region)
+	var owner_name := String(_find_map_data_by_id(owner_id).get("name", ""))
+	if owner_id != current_map_id:
+		_inspector_box.add_child(_hint_label(
+			"图例来自地图「%s」：条目请在对应地图的图例区域编辑（或切到该地图）" % owner_name))
+		return
+	_section_header_into(_inspector_box, "图例条目（图标 → 说明）")
+	var items: Array = _legend_items_for(region)
+	for i in items.size():
+		var item: Dictionary = items[i]
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 4)
+		var tr := TextureRect.new()
+		tr.texture = Store.load_texture_from_project(project_id, String(item.get("icon_path", "")))
+		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		tr.custom_minimum_size = Vector2(28, 28)
+		row.add_child(tr)
+		var edit := LineEdit.new()
+		edit.text = String(item.get("desc", ""))
+		edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		edit.placeholder_text = "说明…"
+		edit.text_submitted.connect(_on_legend_desc_submitted.bind(owner_id, i))
+		row.add_child(edit)
+		row.add_child(_del_button(_on_legend_del_item.bind(owner_id, i)))
+		_inspector_box.add_child(row)
+	var btn_row := HBoxContainer.new()
+	btn_row.add_theme_constant_override("separation", 4)
+	var scan_btn := Button.new()
+	scan_btn.text = "读取地图所有主图标"
+	scan_btn.tooltip_text = "扫描本地图上所有组件的主图标（icons[0]），去重后加入图例"
+	scan_btn.pressed.connect(_on_legend_scan.bind(region))
+	btn_row.add_child(scan_btn)
+	var add_btn := Button.new()
+	add_btn.text = "+ 手动添加（图标库）"
+	add_btn.pressed.connect(_open_icon_lib.bind("legend_item"))
+	btn_row.add_child(add_btn)
+	_inspector_box.add_child(btn_row)
+
+
+func _on_bottom_text_submitted(new_text: String, region: Dictionary, index: int) -> void:
+	var texts: Array = region.get("texts", [])
+	if index < 0 or index >= texts.size():
+		return
+	_begin_mutation("修改区域文本")
+	(texts[index] as Dictionary)["content"] = new_text
+	_commit_mutation()
+	_after_mutation()
+
+
+func _on_bottom_add_text(region: Dictionary) -> void:
+	_begin_mutation("区域添加文本")
+	(region["texts"] as Array).append(Store.new_bottom_text("新文本"))
+	_commit_mutation()
+	_after_mutation()
+
+
+func _on_bottom_del_text(region: Dictionary, index: int) -> void:
+	var texts: Array = region.get("texts", [])
+	if index < 0 or index >= texts.size():
+		return
+	_begin_mutation("删除区域文本")
+	texts.remove_at(index)
+	_commit_mutation()
+	_after_mutation()
+
+
+func _on_bottom_del_image(region: Dictionary, index: int) -> void:
+	var images: Array = region.get("images", [])
+	if index < 0 or index >= images.size():
+		return
+	_begin_mutation("删除区域图片")
+	images.remove_at(index)
+	_commit_mutation()
+	_after_mutation()
+
+
+func _on_bottom_source_selected(index: int, region: Dictionary, map_ids: Array) -> void:
+	_begin_mutation("切换图例来源")
+	region["source_map_id"] = "" if index == 0 else String(map_ids[index - 1])
+	_commit_mutation()
+	_after_mutation()
+
+
+# ---------- 预览：图例点击 → 组件列表 → 飞行定位 ----------
+
+func _on_legend_item_clicked(owner_map_id: String, item: Dictionary) -> void:
+	if not preview_mode:
+		return
+	_legend_list_active = true
+	_legend_list_map_id = owner_map_id
+	_legend_list_icon = String(item.get("icon_path", ""))
+	_right_panel.visible = true
+	_rebuild_inspector()
+
+
+## 地图上所有主图标为 icon_path 的组件 [{id, name}]（name = 第一个文本，无则占位）
+func _components_with_main_icon(map_id: String, icon_path: String) -> Array:
+	var out: Array = []
+	var map_data := _find_map_data_by_id(map_id)
+	for c: Dictionary in map_data.get("components", []):
+		var icons: Array = c.get("icons", [])
+		if icons.is_empty():
+			continue
+		if String((icons[0] as Dictionary).get("path", "")) != icon_path:
+			continue
+		var name := "(无文本)"
+		var texts: Array = c.get("texts", [])
+		if not texts.is_empty():
+			name = String((texts[0] as Dictionary).get("content", name))
+		out.append({"id": String(c.get("id", "")), "name": name})
+	return out
+
+
+func _build_legend_list_inspector() -> void:
+	var title := Label.new()
+	title.text = "图例 · 组件列表"
+	title.add_theme_font_size_override("font_size", _fs(18))
+	_inspector_box.add_child(title)
+	var back_btn := Button.new()
+	back_btn.text = "× 关闭列表"
+	back_btn.pressed.connect(_on_legend_list_close)
+	_inspector_box.add_child(back_btn)
+	_inspector_box.add_child(_hint_label("点击条目移动到该组件所在位置"))
+
+	var comps: Array = _components_with_main_icon(_legend_list_map_id, _legend_list_icon)
+	if comps.is_empty():
+		_inspector_box.add_child(_hint_label("（地图上没有使用该主图标的组件）"))
+	for c: Dictionary in comps:
+		var btn := Button.new()
+		btn.text = String(c["name"])
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn.pressed.connect(_goto_legend_component.bind(_legend_list_map_id, String(c["id"])))
+		_inspector_box.add_child(btn)
+
+
+func _on_legend_list_close() -> void:
+	_legend_list_active = false
+	_right_panel.visible = false  # 预览模式下面板默认隐藏，关闭列表即恢复
+
+
+func _goto_legend_component(map_id: String, comp_id: String) -> void:
+	var dim_idx := -1
+	var dims: Array = project_data.get("dimensions", [])
+	for i in dims.size():
+		for m: Dictionary in (dims[i] as Dictionary).get("maps", []):
+			if String(m.get("id", "")) == map_id:
+				dim_idx = i
+				break
+		if dim_idx >= 0:
+			break
+	if dim_idx < 0:
+		return
+	if dim_idx != current_dim_index or current_map_id != map_id:
+		current_dim_index = dim_idx
+		current_map_id = map_id
+		_refresh_all()
+	var map_node := _current_map_node()
+	if map_node == null:
+		return
+	for cn: ComponentNode in map_node.component_nodes:
+		if String(cn.comp_data.get("id", "")) == comp_id:
+			_fly_camera_to(map_node.to_global(cn.position))
+			_set_status("已定位到「%s」" % String(cn.comp_data.get("texts", [{}])[0].get("content", "(无文本)")) if not (cn.comp_data.get("texts", []) as Array).is_empty() else "已定位到组件")
+			return
