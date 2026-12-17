@@ -730,6 +730,7 @@ func _make_panel_handle(side: String) -> Control:
 func _on_panel_handle_input(event: InputEvent, side: String) -> void:
 	var h: Control = _left_handle if side == "left" else _right_handle
 	if event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+		get_viewport().set_input_as_handled()  # 拖拽条上的点击不穿透画布
 		if (event as InputEventMouseButton).pressed:
 			var press_x := (h.get_global_transform() * (event as InputEventMouseButton).position).x
 			var edge_x := _panel_left_width if side == "left" \
@@ -4259,6 +4260,7 @@ func _make_bottom_divider(index: int) -> Control:
 
 func _on_bottom_divider_input(event: InputEvent, index: int) -> void:
 	if event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+		get_viewport().set_input_as_handled()  # 分隔条上的点击不穿透画布
 		if (event as InputEventMouseButton).pressed:
 			var regions := _bottom_regions_data()
 			if index < 1 or index >= regions.size():
@@ -4356,6 +4358,9 @@ func _on_bottom_region_gui_input(event: InputEvent, region: Dictionary) -> void:
 			and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT \
 			and not preview_mode:
 		_select_bottom_region(String(region.get("id", "")))
+		# gui_input 信号触发后事件不会自动标记已处理（STOP 只挡 gui 内部传播），
+		# 不 accept 会穿透到 _unhandled_input 的画布点击 → 点中面板下方组件
+		get_viewport().set_input_as_handled()
 
 
 func _select_bottom_region(region_id: String) -> void:
