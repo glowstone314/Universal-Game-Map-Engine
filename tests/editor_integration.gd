@@ -1194,11 +1194,19 @@ func _run() -> void:
 	editor._on_file_selected(srcB)
 	editor._place_component_from_pending(Vector2(480.0, 300.0))
 	# 一键读取主图标：A 两个同路径去重为 1 条 + B 1 条 = 2 条；无图标组件跳过
+	# compA1 有悬停注释文本 → 扫描自动取其第一个文本作为图例说明
+	editor._select_by_id(compA1_id)
+	editor._on_tip_add_clicked("text", editor.selected_node.comp_data)
+	editor._on_text_submitted("资源点注释",
+		((editor.selected_node.comp_data["tooltip"] as Dictionary)["elements"] as Array), 0)
 	editor._select_bottom_region(String(region38b["id"]))
 	_check(editor._legend_items_for(region38b).is_empty(), "扫描前图例为空")
 	editor._on_legend_scan(region38b)
 	var legend_items: Array = editor._legend_items_for(region38b)
 	_check(legend_items.size() == 2, "一键读取主图标去重（%d 条）" % legend_items.size())
+	_check(String((legend_items[0] as Dictionary)["desc"]) == "资源点注释"
+		and String((legend_items[1] as Dictionary)["desc"]) == "",
+		"扫描说明取组件悬停注释首文本（无注释组件为空）")
 	# 修改说明
 	editor._on_legend_desc_submitted("补给类", dim38_id, 0)
 	_check(String((legend_items[0] as Dictionary)["desc"]) == "补给类", "图例说明可修改")

@@ -4508,11 +4508,23 @@ func _on_legend_scan(region: Dictionary) -> void:
 		if icon_path == "" or existing.has(icon_path):
 			continue
 		existing[icon_path] = true
-		items.append(Store.new_legend_item(icon_path, ""))  # 说明留空由用户填（文件名是生成的哈希名）
+		# 说明默认取该组件悬停注释的第一个文本（无注释则留空由用户填）
+		items.append(Store.new_legend_item(icon_path, _comp_tooltip_first_text(c)))
 		added += 1
 	_commit_mutation()
 	_after_mutation()
 	_set_status("已读取 %d 个主图标进图例" % added)
+
+
+## 组件悬停注释的第一个文本；无注释/无文本返回空串
+func _comp_tooltip_first_text(comp: Dictionary) -> String:
+	var tip: Variant = comp.get("tooltip")  # 注释移除后存 null，不能直接当 Dictionary 用
+	if not (tip is Dictionary):
+		return ""
+	for e: Dictionary in _tip_elements(tip):
+		if String(e.get("type", "")) == "text":
+			return String(e.get("content", ""))
+	return ""
 
 
 func _on_legend_del_item(owner_map_id: String, index: int) -> void:
