@@ -642,7 +642,7 @@ func _on_icon_lib_pick(index: int) -> void:
 				map_data_l["legend"] = Store.new_legend_data()
 			_begin_mutation("添加图例条目")
 			((map_data_l["legend"] as Dictionary)["items"] as Array).append(
-				Store.new_legend_item(rel, rel.get_file().get_basename()))
+				Store.new_legend_item(rel, ""))
 			_commit_mutation()
 			_after_mutation()
 	_icon_lib_dialog.hide()
@@ -733,6 +733,13 @@ func _on_panel_handle_input(event: InputEvent, side: String) -> void:
 		get_viewport().set_input_as_handled()  # 拖拽条上的点击不穿透画布
 		if (event as InputEventMouseButton).pressed:
 			var press_x := (h.get_global_transform() * (event as InputEventMouseButton).position).x
+			# 面板可能被内容 min 宽撑得比设置值宽（handle 贴实际边缘）。若以设置值为
+			# 拖拽基准，鼠标位移要先“吃掉”两者的差值，向窄方向才生效（表现为按住
+			# 拖一段距离面板才动）——按下瞬间把设置值对齐实际显示宽，双向即时响应
+			if side == "left" and _left_panel != null and is_instance_valid(_left_panel):
+				_panel_left_width = clampf(_left_panel.size.x, PANEL_LEFT_MIN, PANEL_LEFT_MAX)
+			elif side == "right" and _right_panel != null and is_instance_valid(_right_panel):
+				_panel_right_width = clampf(_right_panel.size.x, PANEL_RIGHT_MIN, PANEL_RIGHT_MAX)
 			var edge_x := _panel_left_width if side == "left" \
 				else float(get_viewport().get_visible_rect().size.x) - _panel_right_width
 			_panel_drag_side = side
@@ -1103,9 +1110,7 @@ func _build_left_panel() -> void:
 	calib_btn.toggled.connect(_on_calib_btn_toggled)
 	left_box.add_child(calib_btn)
 	_calib_btn = calib_btn
-	var calib_hint := Label.new()
-	calib_hint.text = "标定点（两点确定 地图↔游戏 映射；可拖拽移动、修改）"
-	calib_hint.modulate = Color(1, 1, 1, 0.7)
+	var calib_hint := _hint_label("标定点（两点确定 地图↔游戏 映射；可拖拽移动、修改）")
 	left_box.add_child(calib_hint)
 	_calib_box = VBoxContainer.new()
 	_calib_box.add_theme_constant_override("separation", 4)
@@ -4467,6 +4472,7 @@ func _make_legend_region_content(region: Dictionary) -> Control:
 		var btn := Button.new()
 		btn.focus_mode = Control.FOCUS_NONE
 		btn.icon = Store.load_texture_from_project(project_id, String(item.get("icon_path", "")))
+		btn.add_theme_constant_override("icon_max_width", 24)  # 原图可能很大，等比压到 24
 		btn.text = String(item.get("desc", ""))
 		if preview_mode:
 			btn.tooltip_text = "点击列出地图上所有使用该主图标的组件"
@@ -4502,7 +4508,7 @@ func _on_legend_scan(region: Dictionary) -> void:
 		if icon_path == "" or existing.has(icon_path):
 			continue
 		existing[icon_path] = true
-		items.append(Store.new_legend_item(icon_path, icon_path.get_file().get_basename()))
+		items.append(Store.new_legend_item(icon_path, ""))  # 说明留空由用户填（文件名是生成的哈希名）
 		added += 1
 	_commit_mutation()
 	_after_mutation()

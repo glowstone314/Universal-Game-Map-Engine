@@ -594,10 +594,18 @@ func _run() -> void:
 	_check(not editor.selected_node.comp_data.has("separators"), "组件不再携带分隔线数据")
 
 	# 24. 左右面板宽度拖拽（走真实 gui_input 事件路径；宽度变化 = 鼠标位移，保留抓取点偏移）
+	# 重置基线后等布局帧生效（press 时宽度设置值会对齐面板实际显示宽——真实交互语义）
 	editor._panel_left_width = 230.0
 	editor._panel_right_width = 300.0
 	editor._left_panel.offset_right = 230.0
 	editor._right_panel.offset_left = -300.0
+	await get_tree().process_frame
+	await get_tree().process_frame
+	editor._layout_panel_handles()
+	# 回归：左面板内容 min 宽不得超过面板默认宽（曾因一行说明 Label 不换行
+	# min=409 撑住面板——拖拽基准与实际边缘脱节，出现 100px 拖拽死区）
+	_check(editor._left_panel.get_combined_minimum_size().x <= 235.0,
+		"左面板内容 min 宽不超过默认宽（%f）" % editor._left_panel.get_combined_minimum_size().x)
 	var lw_before: float = editor._panel_left_width
 	var press24 := InputEventMouseButton.new()
 	press24.button_index = MOUSE_BUTTON_LEFT
