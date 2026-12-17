@@ -1265,6 +1265,52 @@ func _run() -> void:
 	_check(absf(sum_after - sum_before) < 0.001 and float(regions38[0]["ratio"]) > float(regions38[1]["ratio"]),
 		"分隔条拖拽调整相邻区域宽度（总和守恒）")
 
+	# 39. 面板布局：左右收起 + 底部宽度跟随 + 底部高度可调
+	# 左面板收起：面板隐藏、持久化、底部面板占全宽
+	editor._on_panel_toggle("left")
+	_check(editor._left_collapsed and not editor._left_panel.visible
+		and bool(Store.get_editor_setting("ui_left_collapsed", false)),
+		"左面板可收起且持久化")
+	_check(absf(editor._bottom_panel.offset_left) < 0.01, "左面板收起后底部面板占全宽")
+	editor._on_panel_toggle("left")
+	_check(not editor._left_collapsed and editor._left_panel.visible
+		and absf(editor._bottom_panel.offset_left - 230.0) < 0.01, "左面板展开恢复（底部让位）")
+	# 右面板收起 → 底部右侧占全宽
+	editor._on_panel_toggle("right")
+	_check(editor._right_collapsed and not editor._right_panel.visible
+		and absf(editor._bottom_panel.offset_right) < 0.01, "右面板可收起")
+	editor._on_panel_toggle("right")
+	# 底部面板宽度跟随左面板拖宽
+	var bottom_left_before: float = editor._bottom_panel.offset_left
+	editor._panel_drag_side = "left"
+	editor._panel_drag_offset = 0.0  # 直调 drag_to 无 press，清残留抓取偏移
+	editor._panel_drag_to(editor._panel_left_width + 50.0)  # 左面板拖宽 50
+	_check(absf(editor._bottom_panel.offset_left - (bottom_left_before + 50.0)) < 0.01,
+		"底部面板宽度实时跟随左面板")
+	editor._panel_drag_to(editor._panel_left_width - 50.0)  # 还原
+	# 底部面板高度：上缘拖拽条（真实 gui_input 事件路径）
+	var h39_before: float = editor._bottom_h
+	var rpress39 := InputEventMouseButton.new()
+	rpress39.button_index = MOUSE_BUTTON_LEFT
+	rpress39.pressed = true
+	rpress39.global_position = Vector2(600.0, editor._bottom_panel.position.y)
+	editor._on_bottom_resize_input(rpress39)
+	_check(editor._bottom_drag_idx == -2, "高度拖拽条按下进入拖拽")
+	var rmot39 := InputEventMouseMotion.new()
+	rmot39.global_position = Vector2(600.0, editor._bottom_panel.position.y - 60.0)  # 向上拖 60px → 变高
+	editor._on_bottom_resize_input(rmot39)
+	_check(absf(editor._bottom_h - (h39_before + 60.0)) < 0.01
+		or editor._bottom_h == editor.BOTTOM_H_MAX, "向上拖动底部面板变高（%f）" % editor._bottom_h)
+	_check(absf(editor._bottom_panel.size.y - _bottom_h_editor(editor)) < 1.0
+		or editor._bottom_panel.size.y >= editor.BOTTOM_H_MIN, "面板高度应用到布局")
+	var rrel39 := InputEventMouseButton.new()
+	rrel39.button_index = MOUSE_BUTTON_LEFT
+	rrel39.pressed = false
+	rrel39.global_position = rmot39.global_position
+	editor._on_bottom_resize_input(rrel39)
+	_check(editor._bottom_drag_idx == -1, "松开结束高度拖拽")
+	_check(float(Store.get_editor_setting("bottom_panel_h", 0.0)) == editor._bottom_h, "松开后高度持久化")
+
 	# 清理
 	store.delete_project(pid)
 	if failures == 0:
@@ -1325,3 +1371,7 @@ func _comp_main_icon(ed: Node, map_id: String, comp_id: String) -> String:
 			var icons: Array = c["icons"]
 			return String((icons[0] as Dictionary)["path"]) if not icons.is_empty() else "<无>"
 	return "<未找到>"
+
+
+func _bottom_h_editor(ed: Node) -> float:
+	return ed._bottom_h

@@ -64,8 +64,16 @@ var _bottom_drag_pair := Vector2.ZERO  # 拖拽开始时两侧区域的 ratio
 var _legend_list_active := false  # 预览下图例点击后的组件列表（右面板）
 var _legend_list_map_id := ""
 var _legend_list_icon := ""
+var _bottom_h := 190.0  # 底部面板高度（上缘拖拽条可调，120~500，持久化）
+var _left_collapsed := false  # 左右面板收起（把手展开，状态持久化）
+var _right_collapsed := false
+var _bottom_resize_handle: Control
+var _left_toggle_btn: Button
+var _right_toggle_btn: Button
 const BOTTOM_H := 190.0
 const BOTTOM_H_COLLAPSED := 30.0
+const BOTTOM_H_MIN := 120.0
+const BOTTOM_H_MAX := 520.0
 const BOTTOM_REGION_MIN_RATIO := 0.08
 var _icon_lib_target := ""  # 添加目标："comp"（组件图标）/ "tip"（注释图标）/ "tpl"（模板图标）
 
@@ -199,6 +207,9 @@ func _ready() -> void:
 	comp_scale_with_view = bool(Store.get_editor_setting("comp_scale_with_view", true))
 	_panel_left_width = clampf(float(Store.get_editor_setting("ui_left_width", 230.0)), PANEL_LEFT_MIN, PANEL_LEFT_MAX)
 	_panel_right_width = clampf(float(Store.get_editor_setting("ui_right_width", 300.0)), PANEL_RIGHT_MIN, PANEL_RIGHT_MAX)
+	_bottom_h = clampf(float(Store.get_editor_setting("bottom_panel_h", 190.0)), BOTTOM_H_MIN, BOTTOM_H_MAX)
+	_left_collapsed = bool(Store.get_editor_setting("ui_left_collapsed", false))
+	_right_collapsed = bool(Store.get_editor_setting("ui_right_collapsed", false))
 	_build_world()
 	_build_ui()
 	_refresh_all()
@@ -224,6 +235,9 @@ func _process(delta: float) -> void:
 	if _bottom_drag_idx >= 0 and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		_bottom_drag_idx = -1  # 分隔条拖拽 release 丢失的兜底
 		Store.save_project(project_id, project_data)
+	if _bottom_drag_idx == -2 and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		_bottom_drag_idx = -1  # 底部高度拖拽 release 丢失的兜底
+		Store.set_editor_setting("bottom_panel_h", _bottom_h)
 	# 方向键移动：1 秒无按键则把整段移动合并为一条撤销记录
 	if _nudge_pending:
 		_nudge_idle += delta
@@ -710,6 +724,8 @@ func _build_ui_panels() -> void:
 	_build_bottom_panel()
 	_left_handle = _make_panel_handle("left")
 	_right_handle = _make_panel_handle("right")
+	_left_toggle_btn = _make_panel_toggle("left")
+	_right_toggle_btn = _make_panel_toggle("right")
 	_layout_panel_handles()
 	# 窗口缩放时重排（不再每帧轮询）；重建面板会重复走到这里，需防重复连接
 	if not get_viewport().size_changed.is_connected(_layout_panel_handles):
@@ -761,6 +777,7 @@ func _panel_drag_to(global_x: float) -> void:
 		if _right_panel != null and is_instance_valid(_right_panel):
 			_right_panel.offset_left = -_panel_right_width
 	_layout_panel_handles()
+	_layout_bottom_panel()  # 底部面板宽度实时跟随左右面板
 
 
 func _panel_drag_end() -> void:
@@ -779,10 +796,86 @@ func _layout_panel_handles() -> void:
 	# 否则钳制后线还会继续移动而面板不动）
 	var left_w: float = _left_panel.size.x if _left_panel != null and is_instance_valid(_left_panel) else _panel_left_width
 	var right_w: float = _right_panel.size.x if _right_panel != null and is_instance_valid(_right_panel) else _panel_right_width
+	# 左右面板收起时面板隐藏，拖拽条与把手贴屏幕边缘只剩展开把手
+	var left_hidden: bool = _left_collapsed or preview_mode
+	var right_hidden: bool = _right_collapsed or preview_mode
+	if _left_panel != null and is_instance_valid(_left_panel):
+		_left_panel.visible = not left_hidden
+	_left_handle.visible = not left_hidden
 	_left_handle.position = Vector2(left_w - 3.0, 56.0)
 	_left_handle.size = Vector2(8.0, vp.y - 96.0)
+	if _right_panel != null and is_instance_valid(_right_panel):
+		_right_panel.visible = not right_hidden
+	_right_handle.visible = not right_hidden
 	_right_handle.position = Vector2(vp.x - right_w - 5.0, 56.0)
 	_right_handle.size = Vector2(8.0, vp.y - 96.0)
+	_layout_panel_toggles(vp)
+
+
+## 左右面板收起/展开把手：展开时贴面板内缘（‹ 收起），收起时贴屏幕边缘（› 展开）
+func _make_panel_toggle(side: String) -> Button:
+	var b := Button.new()
+	b.focus_mode = Control.FOCUS_NONE
+	b.custom_minimum_size = Vector2(20, 44)
+	b.tooltip_text = "收起面板" if side == "left" else "收起面板"
+	b.pressed.connect(_on_panel_toggle.bind(side))
+	_ui_root.add_child(b)
+	return b
+
+
+func _layout_panel_toggles(vp: Vector2) -> void:
+	if _left_toggle_btn == null or _right_toggle_btn == null:
+		return
+	var show_toggles: bool = not preview_mode
+	_left_toggle_btn.visible = show_toggles
+	_right_toggle_btn.visible = show_toggles
+	if not show_toggles:
+		return
+	_left_toggle_btn.text = "›" if _left_collapsed else "‹"
+	_right_toggle_btn.text = "‹" if _right_collapsed else "›"
+	_left_toggle_btn.tooltip_text = "展开左面板" if _left_collapsed else "收起左面板"
+	_right_toggle_btn.tooltip_text = "展开右面板" if _right_collapsed else "收起右面板"
+	var left_w: float = _left_panel.size.x if _left_panel != null and is_instance_valid(_left_panel) else _panel_left_width
+	var right_w: float = _right_panel.size.x if _right_panel != null and is_instance_valid(_right_panel) else _panel_right_width
+	if _left_collapsed:
+		_left_toggle_btn.position = Vector2(2.0, vp.y * 0.4)
+	else:
+		_left_toggle_btn.position = Vector2(left_w - 22.0, vp.y * 0.4)
+	if _right_collapsed:
+		_right_toggle_btn.position = Vector2(vp.x - 22.0, vp.y * 0.4)
+	else:
+		_right_toggle_btn.position = Vector2(vp.x - right_w + 2.0, vp.y * 0.4)
+
+
+func _on_panel_toggle(side: String) -> void:
+	if side == "left":
+		_left_collapsed = not _left_collapsed
+		Store.set_editor_setting("ui_left_collapsed", _left_collapsed)
+	else:
+		_right_collapsed = not _right_collapsed
+		Store.set_editor_setting("ui_right_collapsed", _right_collapsed)
+	_layout_panel_handles()
+	_layout_bottom_panel()  # 底部面板宽度跟随（收起侧不再占宽）
+	_set_status("左面板已%s" % ("收起" if _left_collapsed else "展开") if side == "left"
+		else "右面板已%s" % ("收起" if _right_collapsed else "展开"))
+
+
+## 底部面板高度拖拽条（面板上缘全宽）
+func _on_bottom_resize_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+		get_viewport().set_input_as_handled()
+		if (event as InputEventMouseButton).pressed:
+			_bottom_drag_idx = -2  # 复用卡住兜底通道：-2 = 底部高度拖拽
+			_bottom_drag_x = (event as InputEventMouseButton).global_position.y
+			_bottom_drag_pair = Vector2(_bottom_h, 0.0)
+		elif _bottom_drag_idx == -2:
+			_bottom_drag_idx = -1
+			Store.set_editor_setting("bottom_panel_h", _bottom_h)
+	elif event is InputEventMouseMotion and _bottom_drag_idx == -2:
+		# release 丢失由 _process 兜底清除（headless 测试直调时 Input 恒为未按，不在此检查）
+		var gy: float = (event as InputEventMouseMotion).global_position.y
+		_bottom_h = clampf(_bottom_drag_pair.x - (gy - _bottom_drag_x), BOTTOM_H_MIN, BOTTOM_H_MAX)
+		_layout_bottom_panel()
 
 
 ## 悬停注释卡片：跟随鼠标的浮动面板，内容来自组件的 tooltip 数据
@@ -2056,6 +2149,7 @@ func _set_preview_mode(on: bool) -> void:
 	_right_panel.visible = not on
 	_left_handle.visible = not on
 	_right_handle.visible = not on
+	_layout_panel_handles()  # 收起态/把手/toggle 显隐统一由布局函数管理
 	camera.set_left_pan(false)
 	_cancel_tool_progress()
 	_clear_selection()
@@ -4170,6 +4264,11 @@ func _build_bottom_panel() -> void:
 
 	_bottom_panel.add_child(v)
 	_ui_root.add_child(_bottom_panel)
+	_bottom_resize_handle = ColorRect.new()
+	_bottom_resize_handle.color = Color(1.0, 1.0, 1.0, 0.12)
+	_bottom_resize_handle.mouse_default_cursor_shape = Control.CURSOR_VSIZE
+	_bottom_resize_handle.gui_input.connect(_on_bottom_resize_input)
+	_ui_root.add_child(_bottom_resize_handle)
 	_bottom_collapsed = bool(Store.get_editor_setting("bottom_panel_collapsed", false))
 	_rebuild_bottom_panel()
 
@@ -4185,15 +4284,23 @@ func _on_bottom_collapse_toggled() -> void:
 func _layout_bottom_panel() -> void:
 	if _bottom_panel == null:
 		return
-	var h := BOTTOM_H_COLLAPSED if _bottom_collapsed else BOTTOM_H
+	var h := BOTTOM_H_COLLAPSED if _bottom_collapsed else _bottom_h
 	_bottom_panel.anchor_left = 0.0
 	_bottom_panel.anchor_top = 1.0
 	_bottom_panel.anchor_right = 1.0
 	_bottom_panel.anchor_bottom = 1.0
-	_bottom_panel.offset_left = 0.0 if preview_mode else _panel_left_width
-	_bottom_panel.offset_right = 0.0 if preview_mode else -_panel_right_width
+	# 宽度跟随左右面板：收起侧/预览不占宽
+	var left_w: float = 0.0 if (preview_mode or _left_collapsed) else _panel_left_width
+	var right_w: float = 0.0 if (preview_mode or _right_collapsed) else _panel_right_width
+	_bottom_panel.offset_left = left_w
+	_bottom_panel.offset_right = -right_w
 	_bottom_panel.offset_bottom = -32.0
 	_bottom_panel.offset_top = -32.0 - h
+	# 高度拖拽条贴面板上缘（折叠时隐藏）
+	if _bottom_resize_handle != null and is_instance_valid(_bottom_resize_handle):
+		_bottom_resize_handle.visible = not _bottom_collapsed and not preview_mode
+		_bottom_resize_handle.position = Vector2(_bottom_panel.position.x, _bottom_panel.position.y - 3.0)
+		_bottom_resize_handle.size = Vector2(_bottom_panel.size.x, 6.0)
 
 
 func _bottom_regions_data() -> Array:
