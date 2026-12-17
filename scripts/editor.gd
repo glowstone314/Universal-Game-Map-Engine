@@ -231,7 +231,8 @@ func _process(delta: float) -> void:
 			_nudge_commit()
 	# 悬停反馈：命中最近的组件 → 目标倍率 1.25 + 注释卡片
 	# hover_pick_enabled=false 时不接管悬停状态（测试/外部直接控制 _hovered_comp 与 hover_target）
-	if hover_pick_enabled and not project_data.is_empty() and not _dragging_comp and not _drag_region:
+	if hover_pick_enabled and not project_data.is_empty() and not _dragging_comp and not _drag_region \
+			and not _mouse_over_ui():
 		var mouse_pos := get_global_mouse_position()
 		# 拾取缓存：鼠标未动且缩放未变时结果不变，跳过全组件扫描
 		if mouse_pos != _pick_cache_pos or camera.zoom.x != _pick_cache_zoom:
@@ -245,6 +246,15 @@ func _process(delta: float) -> void:
 		for map_node in map_nodes:
 			for cn in map_node.component_nodes:
 				cn.hover_target = HOVER_SCALE if cn == _hovered_comp else 1.0
+	elif hover_pick_enabled and _hovered_comp != null:
+		# 鼠标移到 UI 面板上（或进入拖拽）：清除悬停放大与注释卡片。
+		# 仅在编辑器接管悬停（hover_pick_enabled）时生效——false 是测试口，
+		# 测试直接驱动 hover_target，编辑器不得覆写
+		_hovered_comp = null
+		_rebuild_tip_card()
+		for map_node in map_nodes:
+			for cn in map_node.component_nodes:
+				cn.hover_target = 1.0
 	# 注释卡片跟随鼠标，越界翻转
 	if _tip_card != null and _tip_card.visible:
 		var vp := _ui_root.get_global_rect().size
@@ -2974,6 +2984,10 @@ func _rebuild_inspector() -> void:
 		_build_region_inspector()
 	elif not _selected_ref_id.is_empty():
 		_build_ref_inspector()
+	elif not _bottom_sel_id.is_empty() and _build_bottom_region_inspector():
+		pass  # 底部面板区域（区域不存在时函数内部清 id 并返回 false 落到默认提示）
+	elif not selected_region.is_empty():
+		pass
 	else:
 		_inspector_box.add_child(_hint_label(
 			"未选中对象\n\n选择工具下左键点击组件或区域进行编辑；\n点击地图背景可聚焦该地图（重叠时置顶）。"))
@@ -4318,6 +4332,16 @@ func _make_bottom_region_panel(region: Dictionary, width: float) -> PanelContain
 		# 导致区域无法选中），点击统一落到面板 gui_input → 选中
 		_set_mouse_ignore_recursive(content)
 	return panel
+
+
+## 鼠标当前是否悬停在编辑器 UI（顶栏/左右面板/底部面板）上。
+## 悬停拾取走 _process 轮询不经过事件路由，UI 面板挡不住它——必须显式判断，
+## 否则鼠标在面板上时会命中面板下方的地图组件（悬停放大/弹注释卡片）。
+func _mouse_over_ui() -> bool:
+	if _ui_root == null or not is_instance_valid(_ui_root):
+		return false
+	var hovered: Control = get_viewport().gui_get_hovered_control()
+	return hovered != null and _ui_root.is_ancestor_of(hovered)
 
 
 func _set_mouse_ignore_recursive(node: Node) -> void:

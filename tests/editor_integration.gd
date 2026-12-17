@@ -1139,6 +1139,16 @@ func _run() -> void:
 	var region38b: Dictionary = regions38[1]
 	_check(String(region38b["type"]) == "legend" and editor._bottom_sel_id == String(region38b["id"]),
 		"新区域自动选中")
+	# 回归：选中区域后右侧检查器显示底部区域编辑器（曾漏接分支无反应）
+	editor._rebuild_inspector()
+	var ins38_first: Label = null
+	for c in editor._inspector_box.get_children():
+		if c is Label and String((c as Label).text).begins_with("底部区域"):
+			ins38_first = c
+			break
+	_check(ins38_first != null, "选中区域后检查器显示底部区域编辑参数")
+	# 鼠标不在 UI 上时 _mouse_over_ui 为 false（悬停拾取不被误屏蔽）
+	_check(editor._mouse_over_ui() == false, "无悬停控件时鼠标不在 UI 上")
 	# 图文：文本增改 + 图片（文件导入自动入库）
 	editor._on_bottom_add_text(region38a)
 	editor._on_bottom_text_submitted("补给点说明", region38a, 0)
