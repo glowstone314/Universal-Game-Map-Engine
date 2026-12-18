@@ -64,6 +64,7 @@ var _bottom_drag_pair := Vector2.ZERO  # 拖拽开始时两侧区域的 ratio
 var _legend_list_active := false  # 预览下图例点击后的组件列表（右面板）
 var _legend_list_map_id := ""
 var _legend_list_icon := ""
+var _legend_drag := {}  # 编辑模式图例条目拖拽排序 {owner, index, start, moved, flow}
 var _bottom_h := 190.0  # 底部面板高度（上缘拖拽条可调，120~500，持久化）
 var _left_collapsed := false  # 左右面板收起（把手展开，状态持久化）
 var _right_collapsed := false
@@ -2796,7 +2797,11 @@ func _refresh_ref_list() -> void:
 		down_btn.pressed.connect(_on_ref_move.bind(i, -1))
 		row.add_child(down_btn)
 		var name_btn := Button.new()
-		name_btn.text = "图层%d: %s" % [row_i + 1, String(ref.get("path", "")).get_file()]
+		# 优先显示导入时的原始文件名；旧数据无 name 字段回退哈希路径的文件名
+		var disp_name := String(ref.get("name", ""))
+		if disp_name == "":
+			disp_name = String(ref.get("path", "")).get_file()
+		name_btn.text = "图层%d: %s" % [row_i + 1, disp_name]
 		name_btn.tooltip_text = "选中该背景图层（在右侧编辑属性）（列表顶部=最顶层）"
 		name_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		name_btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -2902,7 +2907,10 @@ func _build_ref_inspector() -> void:
 		_inspector_box.add_child(_hint_label("背景图层不存在"))
 		return
 	var title := Label.new()
-	title.text = "背景图层（%s）" % String(ref.get("path", "")).get_file()
+	var disp_name2910 := String(ref.get("name", ""))
+	if disp_name2910 == "":
+		disp_name2910 = String(ref.get("path", "")).get_file()
+	title.text = "背景图层（%s）" % disp_name2910
 	title.add_theme_font_size_override("font_size", _fs(18))
 	_inspector_box.add_child(title)
 
@@ -4153,6 +4161,7 @@ func _on_file_selected(path: String) -> void:
 			if not map_node.map_data.has("reference_images"):
 				map_node.map_data["reference_images"] = []
 			var ref := Store.new_reference_image(rel7)
+			ref["name"] = path.get_file()  # 原始文件名（导入后项目内为去重哈希名，仅显示用）
 			map_node.map_data["reference_images"].append(ref)
 			_commit_mutation()
 			map_node.rebuild_reference_images()
@@ -4530,14 +4539,21 @@ func _make_bottom_region_panel(region: Dictionary, width: float) -> PanelContain
 	var kind := String(region.get("type", "text_image"))
 	var content: Control = _make_legend_region_content(region) if kind == "legend" \
 		else _make_text_image_region_content(region)
-	# 内容超出区域时滚动（横向禁用，纵向自动出现滚动条）
+	# 内容超出区域时滚动：横向填充（行满转行）纵滚；纵向填充（列满转列）横滚
 	var scroll := ScrollContainer.new()
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	var vertical_fill: bool = kind == "legend" and String(region.get("fill_dir", "h")) == "v"
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO if vertical_fill \
+		else ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED if vertical_fill \
+		else ScrollContainer.SCROLL_MODE_AUTO
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.add_child(content)
 	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if vertical_fill:
+		# SC 默认把子控件压到 min size（VFlow min 高=一行 → 每列只放 1 条），
+		# 必须标记 EXPAND 才会拉伸到可视高度，列满后才能转向下一列
+		content.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	panel.add_child(scroll)
 	if not preview_mode:
 		# 编辑模式：内容全部不拦截鼠标（TextureRect 等默认 STOP 会吃掉点击，
@@ -4558,7 +4574,9 @@ func _mouse_over_ui() -> bool:
 
 func _set_mouse_ignore_recursive(node: Node) -> void:
 	if node is Control:
-		(node as Control).mouse_filter = Control.MOUSE_FILTER_IGNORE
+		# 标记 interactive 的控件（图例条目拖拽排序）保持可交互
+		if not (node as Control).has_meta("interactive"):
+			(node as Control).mouse_filter = Control.MOUSE_FILTER_IGNORE
 	for c in node.get_children():
 		_set_mouse_ignore_recursive(c)
 
@@ -4660,9 +4678,19 @@ func _legend_items_for(region: Dictionary) -> Array:
 
 
 func _make_legend_region_content(region: Dictionary) -> Control:
-	var flow := HFlowContainer.new()
-	flow.add_theme_constant_override("h_separation", 10)
-	flow.add_theme_constant_override("v_separation", 4)
+	# 填充方向：h=行满转下一行（HFlow，纵向滚动）；v=列满转下一列（VFlow，水平滚动）
+	var flow: Container
+	if String(region.get("fill_dir", "h")) == "v":
+		var vflow := VFlowContainer.new()
+		vflow.add_theme_constant_override("h_separation", 10)
+		vflow.add_theme_constant_override("v_separation", 4)
+		flow = vflow
+	else:
+		var hflow := HFlowContainer.new()
+		hflow.add_theme_constant_override("h_separation", 10)
+		hflow.add_theme_constant_override("v_separation", 4)
+		flow = hflow
+	flow.mouse_filter = Control.MOUSE_FILTER_PASS  # 条目间隙的拖拽 motion 也能到达
 	var items: Array = _legend_items_for(region)
 	if items.is_empty():
 		var hint := Label.new()
@@ -4671,22 +4699,82 @@ func _make_legend_region_content(region: Dictionary) -> Control:
 		flow.add_child(hint)
 		return flow
 	var owner_id := _legend_owner_map_id(region)
-	for item: Dictionary in items:
+	var region_id := String(region.get("id", ""))
+	for i in items.size():
+		var item: Dictionary = items[i]
 		# 用 Button 自带 icon+text（自动 min size）；子节点方式 Button 不会为其
 		# 计算最小尺寸，多个条目会全部叠在原点
 		var btn := Button.new()
 		btn.focus_mode = Control.FOCUS_NONE
+		btn.set_meta("legend_item", true)
 		btn.icon = Store.load_texture_from_project(project_id, String(item.get("icon_path", "")))
 		btn.add_theme_constant_override("icon_max_width", 24)  # 原图可能很大，等比压到 24
 		btn.text = String(item.get("desc", ""))
 		if preview_mode:
-			btn.tooltip_text = "点击列出地图上所有使用该主图标的组件"
+			btn.tooltip_text = "点击列出地图上所有使用该图标的组件（含主/副图标与悬浮注释图标）"
 			btn.pressed.connect(_on_legend_item_clicked.bind(owner_id, item))
 		else:
-			btn.tooltip_text = "点击选中此图例区域（右侧编辑）"
-			btn.pressed.connect(_select_bottom_region.bind(String(region.get("id", ""))))
+			btn.tooltip_text = "点击选中此图例区域（右侧编辑）；按住拖动可手动排序"
+			# 编辑模式保持可交互：拖拽排序在 gui_input 实现；点击选中仍走 pressed
+			btn.set_meta("interactive", true)
+			btn.pressed.connect(_select_bottom_region.bind(region_id))
+			btn.gui_input.connect(_on_legend_item_gui_input.bind(owner_id, i, flow))
 		flow.add_child(btn)
 	return flow
+
+
+## 图例条目拖拽排序（编辑模式）：按下记录起点，位移超阈值后按最近条目中心
+## 实时交换顺序；指针捕获保证拖拽全程事件都送达按下的按钮；松开落盘并重建
+## （刷新按钮 bind 的索引）。点击（未拖动）仍由 pressed 信号选中区域。
+func _on_legend_item_gui_input(event: InputEvent, owner_id: String, index: int, flow: Control) -> void:
+	if event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+		get_viewport().set_input_as_handled()  # 条目上的按下/松开不穿透画布
+		if (event as InputEventMouseButton).pressed:
+			_legend_drag = {"owner": owner_id, "index": index,
+				"start": (event as InputEventMouseButton).global_position,
+				"moved": false, "flow": flow}
+		elif _legend_drag.get("owner", "") == owner_id:
+			if _legend_drag.get("moved", false):
+				Store.save_project(project_id, project_data)  # 同面板宽度：实时调参不进历史
+				_rebuild_bottom_panel()
+			_legend_drag = {}
+	elif event is InputEventMouseMotion and _legend_drag.get("owner", "") == owner_id \
+			and _legend_drag.get("flow", null) == flow:
+		var gp: Vector2 = (event as InputEventMouseMotion).global_position
+		if not _legend_drag.get("moved", false):
+			if gp.distance_to(_legend_drag.get("start", gp)) < 6.0:
+				return
+			_legend_drag["moved"] = true
+		_legend_drag_to_nearest(gp, flow, owner_id)
+
+
+## 把拖拽中的条目移动到鼠标最近的条目位置（flow 子节点顺序 = items 顺序）
+func _legend_drag_to_nearest(gp: Vector2, flow: Control, owner_id: String) -> void:
+	var buttons: Array = []
+	for c in flow.get_children():
+		if c is Button and (c as Button).has_meta("legend_item"):
+			buttons.append(c)
+	var map_data := _find_map_data_by_id(owner_id)
+	if map_data.is_empty() or not map_data.has("legend"):
+		return
+	var items: Array = (map_data["legend"] as Dictionary).get("items", [])
+	var cur_i := int(_legend_drag.get("index", 0))
+	if cur_i < 0 or cur_i >= buttons.size() or cur_i >= items.size():
+		return
+	var best_i := cur_i
+	var best_d := INF
+	for b: Control in buttons:
+		var d: float = (b.get_global_rect().get_center().distance_to(gp))
+		if d < best_d:
+			best_d = d
+			best_i = buttons.find(b)
+	if best_i == cur_i:
+		return
+	var item: Dictionary = items[cur_i]
+	items.remove_at(cur_i)
+	items.insert(best_i, item)
+	_legend_drag["index"] = best_i
+	flow.move_child(buttons[cur_i], best_i)  # 实时反馈，不重建（重建会丢指针捕获）
 
 
 # ---------- 图例数据操作 ----------
@@ -4824,6 +4912,14 @@ func _build_text_image_region_inspector(region: Dictionary) -> void:
 
 
 func _build_legend_region_inspector(region: Dictionary) -> void:
+	_section_header_into(_inspector_box, "填充方向")
+	var dir_opt := OptionButton.new()
+	dir_opt.add_item("横向（行满转下一行，纵向滚动）")
+	dir_opt.add_item("纵向（列满转下一列，水平滚动）")
+	dir_opt.select(1 if String(region.get("fill_dir", "h")) == "v" else 0)
+	dir_opt.item_selected.connect(_on_bottom_fill_dir_selected.bind(region))
+	_inspector_box.add_child(dir_opt)
+
 	_section_header_into(_inspector_box, "图例来源")
 	var map_ids: Array = []
 	var source_opt := OptionButton.new()
@@ -4924,6 +5020,13 @@ func _on_bottom_source_selected(index: int, region: Dictionary, map_ids: Array) 
 	_after_mutation()
 
 
+func _on_bottom_fill_dir_selected(index: int, region: Dictionary) -> void:
+	_begin_mutation("修改图例填充方向")
+	region["fill_dir"] = "v" if index == 1 else "h"
+	_commit_mutation()
+	_after_mutation()
+
+
 # ---------- 预览：图例点击 → 组件列表 → 飞行定位 ----------
 
 func _on_legend_item_clicked(owner_map_id: String, item: Dictionary) -> void:
@@ -4940,21 +5043,36 @@ func _on_legend_item_clicked(owner_map_id: String, item: Dictionary) -> void:
 	_rebuild_inspector()
 
 
-## 地图上所有主图标为 icon_path 的组件 [{id, name}]（name = 第一个文本，无则占位）
+## 地图上所有使用 icon_path 的组件 [{id, name, main_icon}]：
+## 匹配主图标、副图标（icons 任意项）与悬浮注释中的图标；
+## name = 第一个文本（无则占位），main_icon = 主图标路径（列表条目显示用）
 func _components_with_main_icon(map_id: String, icon_path: String) -> Array:
 	var out: Array = []
 	var map_data := _find_map_data_by_id(map_id)
 	for c: Dictionary in map_data.get("components", []):
+		var hit := false
+		for ic: Dictionary in c.get("icons", []):
+			if String(ic.get("path", "")) == icon_path:
+				hit = true
+				break
+		if not hit:
+			var tip: Variant = c.get("tooltip")  # 注释移除后存 null，不能直接当 Dictionary 用
+			if tip is Dictionary:
+				for e: Dictionary in _tip_elements(tip):
+					if String(e.get("type", "")) == "icon" and String(e.get("path", "")) == icon_path:
+						hit = true
+						break
+		if not hit:
+			continue
+		var main_icon := ""
 		var icons: Array = c.get("icons", [])
-		if icons.is_empty():
-			continue
-		if String((icons[0] as Dictionary).get("path", "")) != icon_path:
-			continue
+		if not icons.is_empty():
+			main_icon = String((icons[0] as Dictionary).get("path", ""))
 		var name := "(无文本)"
 		var texts: Array = c.get("texts", [])
 		if not texts.is_empty():
 			name = String((texts[0] as Dictionary).get("content", name))
-		out.append({"id": String(c.get("id", "")), "name": name})
+		out.append({"id": String(c.get("id", "")), "name": name, "main_icon": main_icon})
 	return out
 
 
@@ -4971,11 +5089,17 @@ func _build_legend_list_inspector() -> void:
 
 	var comps: Array = _components_with_main_icon(_legend_list_map_id, _legend_list_icon)
 	if comps.is_empty():
-		_inspector_box.add_child(_hint_label("（地图上没有使用该主图标的组件）"))
+		_inspector_box.add_child(_hint_label("（地图上没有使用该图标的组件）"))
 	for c: Dictionary in comps:
 		var btn := Button.new()
+		# 条目显示组件主图标（仅悬浮图标的组件可能无主图标，则只显示文本）
+		var main_icon := String(c.get("main_icon", ""))
+		if main_icon != "":
+			btn.icon = Store.load_texture_from_project(project_id, main_icon)
+			btn.add_theme_constant_override("icon_max_width", 24)
 		btn.text = String(c["name"])
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		btn.pressed.connect(_goto_legend_component.bind(_legend_list_map_id, String(c["id"])))
 		_inspector_box.add_child(btn)
 

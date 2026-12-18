@@ -1063,16 +1063,17 @@ func _run() -> void:
 	editor._on_ref_move(0, 1)  # 下移还原
 	_check(String((refs36[0] as Dictionary)["id"]) == id_bottom, "图层下移还原")
 	# 列表显示顺序：最顶层（数组尾）显示在第一行（与常见图层面板一致）。
-	# path 是资产去重后的 img_f_<hash>.png，故用点击选中行为断言而非文件名
+	# 显示用导入时的原始文件名（非去重哈希名）
 	editor._refresh_ref_list()
+	_check(String((refs36[0] as Dictionary).get("name", "")) == "bg_layer_a.png"
+		and String((refs36[1] as Dictionary).get("name", "")) == "bg_layer_b.png",
+		"参考图记录原始文件名")
 	var row36a: HBoxContainer = editor._ref_box.get_child(0) as HBoxContainer
 	var name36a: Button = row36a.get_child(2) as Button
-	name36a.pressed.emit()  # 点第一行 → 应选中数组尾（最顶层）的图层
-	_check(editor._selected_ref_id == id_top, "列表第一行=最顶层图层")
+	_check(name36a.text.contains("bg_layer_b"), "列表第一行=最顶层图层（原始文件名）")
 	var row36b: HBoxContainer = editor._ref_box.get_child(1) as HBoxContainer
 	var name36b: Button = row36b.get_child(2) as Button
-	name36b.pressed.emit()
-	_check(editor._selected_ref_id == id_bottom, "列表第二行=更底层图层")
+	_check(name36b.text.contains("bg_layer_a"), "列表第二行=更底层图层")
 	# 切换地图后背景图层列表随当前地图刷新（此前漏刷显示旧地图内容）
 	var prev_map36: String = editor.current_map_id
 	editor._on_add_map()
@@ -1084,8 +1085,7 @@ func _run() -> void:
 	await get_tree().process_frame
 	var back36: HBoxContainer = editor._ref_box.get_child(0) as HBoxContainer
 	var back_name36: Button = back36.get_child(2) as Button
-	back_name36.pressed.emit()
-	_check(editor._selected_ref_id == id_top, "切回原地图后列表恢复该地图图层")
+	_check(back_name36.text.contains("bg_layer_b"), "切回原地图后列表恢复该地图图层")
 	# 图标库格子中灰背景
 	editor._icon_lib_target = "comp"
 	editor._open_icon_lib("comp")
@@ -1159,6 +1159,11 @@ func _run() -> void:
 
 	# 38. 底部面板：折叠/分区/图文/图例扫描/跨图引用/预览组件列表
 	# （在全新维度上测试，避免更早用例的组件/图标干扰计数）
+	# 基线重置：折叠态跨运行持久化，异常中断的运行可能残留 true
+	editor._bottom_collapsed = false
+	Store.set_editor_setting("bottom_panel_collapsed", false)
+	editor._rebuild_bottom_panel()
+	editor._layout_bottom_panel()
 	# 折叠切换
 	var collapsed_before: bool = editor._bottom_collapsed
 	editor._on_bottom_collapse_toggled()
@@ -1224,6 +1229,7 @@ func _run() -> void:
 	editor._file_purpose = "icon_add"
 	editor._on_file_selected(srcB)
 	editor._place_component_from_pending(Vector2(480.0, 300.0))
+	var compX_id: String = String(editor.selected_node.comp_data["id"])  # 无主图标组件
 	# 一键读取主图标：A 两个同路径去重为 1 条 + B 1 条 = 2 条；无图标组件跳过
 	# compA1 有悬停注释文本 → 扫描自动取其第一个文本作为图例说明
 	editor._select_by_id(compA1_id)
@@ -1276,6 +1282,28 @@ func _run() -> void:
 	var comps38: Array = editor._components_with_main_icon(dim38_id, comp_a1_icon)
 	_check(comps38.size() == 2 and String((comps38[0] as Dictionary)["name"]) == "补给站",
 		"组件列表按主图标过滤且名称取第一个文本")
+	# 组件列表条目显示组件主图标（inspector 中带 icon 的 Button）
+	var iconed_btn38: Button = null
+	for c in editor._inspector_box.get_children():
+		if c is Button and (c as Button).icon != null:
+			iconed_btn38 = c
+			break
+	_check(iconed_btn38 != null, "组件列表条目显示主图标")
+	# 搜索范围扩展：副图标（icons 非首位项）与悬浮注释图标也参与匹配
+	var comp_data_b38: Dictionary = {}
+	var comp_data_x38: Dictionary = {}
+	for c38: Dictionary in (editor._find_map_data_by_id(dim38_id)["components"] as Array):
+		if String(c38.get("id", "")) == compB_id:
+			comp_data_b38 = c38
+		elif String(c38.get("id", "")) == compX_id:
+			comp_data_x38 = c38
+	(comp_data_b38["icons"] as Array).append(Store.new_icon_item(comp_a1_icon))
+	_check(editor._components_with_main_icon(dim38_id, comp_a1_icon).size() == 3,
+		"副图标参与图例搜索")
+	comp_data_x38["tooltip"] = {"elements": [Store.new_tip_element("icon")]}
+	((comp_data_x38["tooltip"] as Dictionary)["elements"][0] as Dictionary)["path"] = comp_a1_icon
+	_check(editor._components_with_main_icon(dim38_id, comp_a1_icon).size() == 4,
+		"悬浮注释图标参与图例搜索")
 	# 点击条目 → 飞行到组件
 	var map_node38: MapNode = editor._current_map_node()
 	var expect38: Vector2 = map_node38.to_global(Geo.vec2(_comp_pos(editor, dim38_id, compA1_id)))
@@ -1296,6 +1324,53 @@ func _run() -> void:
 	var sum_after: float = float(regions38[0]["ratio"]) + float(regions38[1]["ratio"])
 	_check(absf(sum_after - sum_before) < 0.001 and float(regions38[0]["ratio"]) > float(regions38[1]["ratio"]),
 		"分隔条拖拽调整相邻区域宽度（总和守恒）")
+
+	# 38b. 图例条目拖动排序（真实 gui_input 事件路径）+ 填充方向切换
+	var legend_region38b: Dictionary = regions38[1]
+	var flow38b: Container = (editor._bottom_regions_box.get_child(2).get_child(0)
+		as ScrollContainer).get_child(0) as Container
+	var btns38b: Array = []
+	for c in flow38b.get_children():
+		if c is Button and (c as Button).has_meta("legend_item"):
+			btns38b.append(c)
+	_check(btns38b.size() == 2, "图例区域显示两个可拖条目")
+	var items38b: Array = editor._legend_items_for(legend_region38b)
+	var id38b0: String = String((items38b[0] as Dictionary)["id"])
+	var id38b1: String = String((items38b[1] as Dictionary)["id"])
+	var press38b := InputEventMouseButton.new()
+	press38b.button_index = MOUSE_BUTTON_LEFT
+	press38b.pressed = true
+	press38b.global_position = (btns38b[0] as Control).get_global_rect().get_center()
+	editor._on_legend_item_gui_input(press38b, editor.current_map_id, 0, flow38b)
+	var mot38b := InputEventMouseMotion.new()
+	mot38b.global_position = (btns38b[1] as Control).get_global_rect().get_center()
+	editor._on_legend_item_gui_input(mot38b, editor.current_map_id, 0, flow38b)
+	var items38b_after: Array = editor._legend_items_for(legend_region38b)
+	_check(String((items38b_after[0] as Dictionary)["id"]) == id38b1
+		and String((items38b_after[1] as Dictionary)["id"]) == id38b0,
+		"图例条目拖动交换顺序（数据）")
+	_check(flow38b.get_child(0) == btns38b[1], "图例条目拖动显示实时重排（不重建）")
+	var rel38b := InputEventMouseButton.new()
+	rel38b.button_index = MOUSE_BUTTON_LEFT
+	rel38b.pressed = false
+	rel38b.global_position = mot38b.global_position
+	editor._on_legend_item_gui_input(rel38b, editor.current_map_id, 0, flow38b)
+	_check(editor._legend_drag.is_empty(), "松开结束拖拽")
+	# 填充方向：纵向 → VFlow + 水平滚动；横向还原
+	editor._on_bottom_fill_dir_selected(1, legend_region38b)
+	await get_tree().process_frame
+	var scroll38v: ScrollContainer = editor._bottom_regions_box.get_child(2).get_child(0) as ScrollContainer
+	var flow38v: Container = scroll38v.get_child(0) as Container
+	_check(flow38v is VFlowContainer
+		and scroll38v.horizontal_scroll_mode == ScrollContainer.SCROLL_MODE_AUTO
+		and scroll38v.vertical_scroll_mode == ScrollContainer.SCROLL_MODE_DISABLED,
+		"纵向填充：VFlow 容器 + 水平滚动条")
+	editor._on_bottom_fill_dir_selected(0, legend_region38b)
+	await get_tree().process_frame
+	var scroll38h: ScrollContainer = editor._bottom_regions_box.get_child(2).get_child(0) as ScrollContainer
+	_check(scroll38h.get_child(0) is HFlowContainer
+		and scroll38h.vertical_scroll_mode == ScrollContainer.SCROLL_MODE_AUTO,
+		"横向填充还原：HFlow + 纵向滚动条")
 
 	# 39. 面板布局：左右收起 + 底部宽度跟随 + 底部高度可调
 	# 左面板收起：面板隐藏、持久化、底部面板占全宽
@@ -1385,9 +1460,11 @@ func _run() -> void:
 	var expect_lb39: float = -32.0 - editor._bottom_h
 	_check(absf(editor._left_panel.offset_bottom - expect_lb39) < 1.0
 		and absf(editor._right_panel.offset_bottom - expect_lb39) < 1.0,
-		"高度拖拽时左右面板下缘同步")
+		"高度拖拽时左右面板下缘同步（lb=%f expect=%f rb=%f）" % [
+			editor._left_panel.offset_bottom, expect_lb39, editor._right_panel.offset_bottom])
 	_check(absf(editor._bottom_panel.size.y - _bottom_h_editor(editor)) < 1.0
-		or editor._bottom_panel.size.y >= editor.BOTTOM_H_MIN, "面板高度应用到布局")
+		or editor._bottom_panel.size.y >= editor.BOTTOM_H_MIN, "面板高度应用到布局（size.y=%f h=%f）" % [
+			editor._bottom_panel.size.y, _bottom_h_editor(editor)])
 	var rrel39 := InputEventMouseButton.new()
 	rrel39.button_index = MOUSE_BUTTON_LEFT
 	rrel39.pressed = false
@@ -1404,7 +1481,9 @@ func _run() -> void:
 	editor._set_preview_mode(true)
 	await get_tree().process_frame
 	_check(editor._bottom_resize_handle.visible and not editor._bottom_collapsed,
-		"预览下高度拖拽条可见")
+		"预览下高度拖拽条可见（visible=%s collapsed=%s handle_valid=%s）" % [
+			editor._bottom_resize_handle.visible, editor._bottom_collapsed,
+			is_instance_valid(editor._bottom_resize_handle)])
 	var h39c: float = editor._bottom_h
 	var ppress39 := InputEventMouseButton.new()
 	ppress39.button_index = MOUSE_BUTTON_LEFT
