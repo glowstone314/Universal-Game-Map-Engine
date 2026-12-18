@@ -376,6 +376,7 @@ func _focus_map(map_id: String) -> void:
 	if map_node != null:
 		_refresh_coord_ui(map_node, map_node.map_data.get("coordinate_system", {}))
 		_refresh_calib_list()
+	_refresh_ref_list()  # 背景图层列表随当前地图切换（此前漏刷，显示的还是上一张地图的）
 	if changed:
 		_set_status("当前地图：%s" % _current_map_data().get("name", ""))
 
@@ -2774,7 +2775,11 @@ func _refresh_ref_list() -> void:
 		empty.modulate = Color(1, 1, 1, 0.5)
 		_ref_box.add_child(empty)
 		return
-	for i in refs.size():
+	# 倒序显示：数组越靠后越在上层 → 数组尾（最顶层）显示在列表第一行，
+	# 与常见图层面板一致（顶部=顶层）。↑/↓ 仍绑定数组下标，语义不变
+	var n := refs.size()
+	for row_i in n:
+		var i := n - 1 - row_i
 		var ref: Dictionary = refs[i]
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 4)
@@ -2791,8 +2796,8 @@ func _refresh_ref_list() -> void:
 		down_btn.pressed.connect(_on_ref_move.bind(i, -1))
 		row.add_child(down_btn)
 		var name_btn := Button.new()
-		name_btn.text = "图层%d: %s" % [i + 1, String(ref.get("path", "")).get_file()]
-		name_btn.tooltip_text = "选中该背景图层（在右侧编辑属性）"
+		name_btn.text = "图层%d: %s" % [row_i + 1, String(ref.get("path", "")).get_file()]
+		name_btn.tooltip_text = "选中该背景图层（在右侧编辑属性）（列表顶部=最顶层）"
 		name_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		name_btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		name_btn.pressed.connect(_on_ref_edit.bind(i))

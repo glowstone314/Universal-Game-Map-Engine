@@ -1062,6 +1062,30 @@ func _run() -> void:
 		"渲染顺序与图层顺序一致（上层先渲染）")
 	editor._on_ref_move(0, 1)  # 下移还原
 	_check(String((refs36[0] as Dictionary)["id"]) == id_bottom, "图层下移还原")
+	# 列表显示顺序：最顶层（数组尾）显示在第一行（与常见图层面板一致）。
+	# path 是资产去重后的 img_f_<hash>.png，故用点击选中行为断言而非文件名
+	editor._refresh_ref_list()
+	var row36a: HBoxContainer = editor._ref_box.get_child(0) as HBoxContainer
+	var name36a: Button = row36a.get_child(2) as Button
+	name36a.pressed.emit()  # 点第一行 → 应选中数组尾（最顶层）的图层
+	_check(editor._selected_ref_id == id_top, "列表第一行=最顶层图层")
+	var row36b: HBoxContainer = editor._ref_box.get_child(1) as HBoxContainer
+	var name36b: Button = row36b.get_child(2) as Button
+	name36b.pressed.emit()
+	_check(editor._selected_ref_id == id_bottom, "列表第二行=更底层图层")
+	# 切换地图后背景图层列表随当前地图刷新（此前漏刷显示旧地图内容）
+	var prev_map36: String = editor.current_map_id
+	editor._on_add_map()
+	await get_tree().process_frame
+	var empty36: Label = editor._ref_box.get_child(0) as Label
+	_check(editor._ref_box.get_child_count() == 1 and empty36 != null
+		and empty36.text.contains("无背景图层"), "切换到新地图后列表显示新地图内容（空）")
+	editor._focus_map(prev_map36)
+	await get_tree().process_frame
+	var back36: HBoxContainer = editor._ref_box.get_child(0) as HBoxContainer
+	var back_name36: Button = back36.get_child(2) as Button
+	back_name36.pressed.emit()
+	_check(editor._selected_ref_id == id_top, "切回原地图后列表恢复该地图图层")
 	# 图标库格子中灰背景
 	editor._icon_lib_target = "comp"
 	editor._open_icon_lib("comp")
