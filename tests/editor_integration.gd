@@ -266,10 +266,13 @@ func _run() -> void:
 	jump11["map_id"] = map1_id  # 指向同维度的地图 1
 	editor._commit_mutation()
 	var comp_world: Vector2 = editor.selected_node.global_position
+	editor._left_collapsed = false  # 测试基线：编辑器设置跨运行持久化，先归位
 	editor._set_preview_mode(true)
 	_check(editor.preview_mode == true, "进入预览模式")
-	_check(editor._left_panel.visible == false and editor._right_panel.visible == false,
-		"预览下编辑面板隐藏")
+	_check(editor._left_panel.visible == false and editor._left_collapsed == true,
+		"预览下左面板始终收起")
+	_check(editor._right_panel.visible == true and editor._right_collapsed == false,
+		"预览下右面板保留（图例/组件列表需要）")
 	_check(editor.selected_node == null, "进入预览清空选中")
 	# 点击跳转标记 → 导航到地图 1
 	editor._on_preview_click(comp_world)
@@ -279,8 +282,10 @@ func _run() -> void:
 	editor._on_preview_click(Vector2(-99999.0, -99999.0))
 	_check(editor.current_map_id == map1_id, "预览点击空白不切图")
 	editor._set_preview_mode(false)
-	_check(editor.preview_mode == false and editor._left_panel.visible == true,
-		"退出预览恢复编辑面板")
+	print("DBG16 preview=", editor.preview_mode, " left_vis=", editor._left_panel.visible,
+		" left_collapsed=", editor._left_collapsed, " before=", editor._left_collapsed_before)
+	_check(editor.preview_mode == false and editor._left_panel.visible == true
+		and editor._left_collapsed == false, "退出预览恢复编辑面板（左面板收起状态还原）")
 	_check(editor.active_tool == editor.Tool.SELECT, "退出预览回到选择工具")
 
 	# 12. M5：组件拖动移动
@@ -597,6 +602,8 @@ func _run() -> void:
 	# 重置基线后等布局帧生效（press 时宽度设置值会对齐面板实际显示宽——真实交互语义）
 	editor._panel_left_width = 230.0
 	editor._panel_right_width = 300.0
+	editor._left_collapsed = false
+	editor._right_collapsed = false
 	editor._left_panel.offset_right = 230.0
 	editor._right_panel.offset_left = -300.0
 	await get_tree().process_frame
@@ -606,26 +613,26 @@ func _run() -> void:
 	# min=409 撑住面板——拖拽基准与实际边缘脱节，出现 100px 拖拽死区）
 	_check(editor._left_panel.get_combined_minimum_size().x <= 235.0,
 		"左面板内容 min 宽不超过默认宽（%f）" % editor._left_panel.get_combined_minimum_size().x)
-	var lw_before: float = editor._panel_left_width
 	var press24 := InputEventMouseButton.new()
 	press24.button_index = MOUSE_BUTTON_LEFT
 	press24.pressed = true
 	press24.position = Vector2(4.0, 300.0)
 	editor._on_panel_handle_input(press24, "left")
+	var w0: float = editor._panel_left_width  # press 同步后的实际基线（= 面板实际显示宽）
 	_check(editor._panel_drag_side == "left", "左面板拖拽条按下进入拖拽")
 	var press_gx: float = (editor._left_handle.get_global_transform() * press24.position).x
 	var motion24 := InputEventMouseMotion.new()
 	motion24.position = editor._left_handle.get_global_transform().affine_inverse() * Vector2(press_gx + 170.0, 300.0)
 	editor._on_panel_handle_input(motion24, "left")
-	_check(absf(editor._left_panel.offset_right - (lw_before + 170.0)) < 0.01,
-		"左面板宽度实时跟随拖拽（offset_right=%f）" % editor._left_panel.offset_right)
+	_check(absf(editor._left_panel.offset_right - (w0 + 170.0)) < 0.01,
+		"左面板宽度实时跟随拖拽（offset_right=%f 期望 %f）" % [editor._left_panel.offset_right, w0 + 170.0])
 	var release24 := InputEventMouseButton.new()
 	release24.button_index = MOUSE_BUTTON_LEFT
 	release24.pressed = false
 	release24.position = motion24.position
 	editor._on_panel_handle_input(release24, "left")
 	_check(editor._panel_drag_side == "", "松开结束拖拽")
-	_check(absf(float(Store.get_editor_setting("ui_left_width", 0.0)) - (lw_before + 170.0)) < 0.01,
+	_check(absf(float(Store.get_editor_setting("ui_left_width", 0.0)) - (w0 + 170.0)) < 0.01,
 		"拖拽结果持久化到编辑器设置")
 	# 右面板 + 上限钳制
 	var rpress := InputEventMouseButton.new()
@@ -1253,7 +1260,8 @@ func _run() -> void:
 	_check(editor.camera.global_position.distance_to(expect38) < 5.0,
 		"点击条目飞行到组件位置（%s ≈ %s）" % [editor.camera.global_position, expect38])
 	editor._on_legend_list_close()
-	_check(not editor._right_panel.visible and not editor._legend_list_active, "关闭列表恢复预览面板隐藏")
+	_check(editor._right_panel.visible and not editor._legend_list_active,
+		"关闭列表退出组件列表（预览下右面板保留）")
 	editor._set_preview_mode(false)
 	await get_tree().process_frame
 	# 分区拖宽：ratio 和不变、单调移动
@@ -1267,6 +1275,7 @@ func _run() -> void:
 
 	# 39. 面板布局：左右收起 + 底部宽度跟随 + 底部高度可调
 	# 左面板收起：面板隐藏、持久化、底部面板占全宽
+	editor._left_collapsed = false  # 基线（toggle 后应变 true）
 	editor._on_panel_toggle("left")
 	_check(editor._left_collapsed and not editor._left_panel.visible
 		and bool(Store.get_editor_setting("ui_left_collapsed", false)),
@@ -1274,20 +1283,25 @@ func _run() -> void:
 	_check(absf(editor._bottom_panel.offset_left) < 0.01, "左面板收起后底部面板占全宽")
 	editor._on_panel_toggle("left")
 	_check(not editor._left_collapsed and editor._left_panel.visible
-		and absf(editor._bottom_panel.offset_left - 230.0) < 0.01, "左面板展开恢复（底部让位）")
+		and absf(editor._bottom_panel.offset_left) < 0.01,
+		"左面板展开恢复（未占角：底部占左下角）")
 	# 右面板收起 → 底部右侧占全宽
 	editor._on_panel_toggle("right")
 	_check(editor._right_collapsed and not editor._right_panel.visible
 		and absf(editor._bottom_panel.offset_right) < 0.01, "右面板可收起")
 	editor._on_panel_toggle("right")
-	# 底部面板宽度跟随左面板拖宽
+	# 底部面板宽度跟随左面板拖宽（左面板占用左下角时）
+	editor._left_occupy_corner = true
+	editor._layout_bottom_panel()
 	var bottom_left_before: float = editor._bottom_panel.offset_left
 	editor._panel_drag_side = "left"
 	editor._panel_drag_offset = 0.0  # 直调 drag_to 无 press，清残留抓取偏移
 	editor._panel_drag_to(editor._panel_left_width + 50.0)  # 左面板拖宽 50
 	_check(absf(editor._bottom_panel.offset_left - (bottom_left_before + 50.0)) < 0.01,
-		"底部面板宽度实时跟随左面板")
+		"底部面板宽度实时跟随左面板（占角时）")
 	editor._panel_drag_to(editor._panel_left_width - 50.0)  # 还原
+	editor._left_occupy_corner = false
+	editor._layout_bottom_panel()
 	# 底部面板高度：上缘拖拽条（真实 gui_input 事件路径）
 	var h39_before: float = editor._bottom_h
 	var rpress39 := InputEventMouseButton.new()
@@ -1310,6 +1324,10 @@ func _run() -> void:
 	editor._on_bottom_resize_input(rrel39)
 	_check(editor._bottom_drag_idx == -1, "松开结束高度拖拽")
 	_check(float(Store.get_editor_setting("bottom_panel_h", 0.0)) == editor._bottom_h, "松开后高度持久化")
+	# 清理：还原默认高度，避免编辑器设置跨运行污染后续轮次
+	editor._bottom_h = 190.0
+	Store.set_editor_setting("bottom_panel_h", 190.0)
+	editor._layout_bottom_panel()
 
 	# 清理
 	store.delete_project(pid)

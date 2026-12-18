@@ -70,6 +70,11 @@ var _right_collapsed := false
 var _bottom_resize_handle: Control
 var _left_toggle_btn: Button
 var _right_toggle_btn: Button
+var _main_panel: Control  # 大面板容器：左右下三部分挂它之下，中上区域透出地图
+var _left_occupy_corner := false  # 左面板是否向下占用左下角（默认由底部面板占用）
+var _right_occupy_corner := false
+var _left_collapsed_before := false  # 进入预览前左面板的收起状态（退出恢复）
+var _preview_right_was_collapsed := false  # 图例点击前右面板收起状态
 const BOTTOM_H := 190.0
 const BOTTOM_H_COLLAPSED := 30.0
 const BOTTOM_H_MIN := 120.0
@@ -393,6 +398,13 @@ func _build_ui() -> void:
 	_ui_theme.default_font_size = _fs(16)
 	_ui_root.theme = _ui_theme
 	ui_layer.add_child(_ui_root)
+	# 大面板容器：左/右/下三部分挂它之下，合成一块覆盖地图画面的面板；
+	# 自身 IGNORE 且无背景，中上区域空白——直接显示和操作下方地图
+	_main_panel = Control.new()
+	_main_panel.name = "MainPanel"
+	_main_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_main_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ui_root.add_child(_main_panel)
 	_build_dialogs()
 	_build_other_dialogs()
 	_build_ui_panels()
@@ -698,6 +710,12 @@ func _rebuild_ui() -> void:
 	for child in _ui_root.get_children():
 		_ui_root.remove_child(child)
 		child.queue_free()
+	# _main_panel 是 _ui_root 的子节点，随清理一起释放——重建容器再挂新面板
+	_main_panel = Control.new()
+	_main_panel.name = "MainPanel"
+	_main_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_main_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ui_root.add_child(_main_panel)
 	_build_ui_panels()
 	_build_tip_card()
 	_sync_map_ui()
@@ -797,18 +815,22 @@ func _layout_panel_handles() -> void:
 	var left_w: float = _left_panel.size.x if _left_panel != null and is_instance_valid(_left_panel) else _panel_left_width
 	var right_w: float = _right_panel.size.x if _right_panel != null and is_instance_valid(_right_panel) else _panel_right_width
 	# 左右面板收起时面板隐藏，拖拽条与把手贴屏幕边缘只剩展开把手
-	var left_hidden: bool = _left_collapsed or preview_mode
-	var right_hidden: bool = _right_collapsed or preview_mode
+	var bottom_eff := (BOTTOM_H_COLLAPSED if _bottom_collapsed else _bottom_h)
+	var left_hidden: bool = _left_collapsed  # 预览下左面板始终收起（_set_preview_mode 强制）
+	var right_hidden: bool = _right_collapsed  # 右面板预览下可展开（图例组件列表需要）
 	if _left_panel != null and is_instance_valid(_left_panel):
 		_left_panel.visible = not left_hidden
+		# 占角开关：占用时侧面板向下延伸到状态栏上缘；否则到底部面板上缘
+		_left_panel.offset_bottom = -32.0 if _left_occupy_corner else -32.0 - bottom_eff
 	_left_handle.visible = not left_hidden
 	_left_handle.position = Vector2(left_w - 3.0, 56.0)
-	_left_handle.size = Vector2(8.0, vp.y - 96.0)
+	_left_handle.size = Vector2(8.0, vp.y - 96.0 - (bottom_eff if _left_occupy_corner else 0.0))
 	if _right_panel != null and is_instance_valid(_right_panel):
 		_right_panel.visible = not right_hidden
+		_right_panel.offset_bottom = -32.0 if _right_occupy_corner else -32.0 - bottom_eff
 	_right_handle.visible = not right_hidden
 	_right_handle.position = Vector2(vp.x - right_w - 5.0, 56.0)
-	_right_handle.size = Vector2(8.0, vp.y - 96.0)
+	_right_handle.size = Vector2(8.0, vp.y - 96.0 - (bottom_eff if _right_occupy_corner else 0.0))
 	_layout_panel_toggles(vp)
 
 
@@ -826,10 +848,10 @@ func _make_panel_toggle(side: String) -> Button:
 func _layout_panel_toggles(vp: Vector2) -> void:
 	if _left_toggle_btn == null or _right_toggle_btn == null:
 		return
-	var show_toggles: bool = not preview_mode
-	_left_toggle_btn.visible = show_toggles
-	_right_toggle_btn.visible = show_toggles
-	if not show_toggles:
+	# 左面板预览下始终收起（无把手）；右面板预览可见（图例组件列表需要，把手可用）
+	_left_toggle_btn.visible = not preview_mode
+	_right_toggle_btn.visible = not preview_mode or not _right_collapsed
+	if not _left_toggle_btn.visible and not _right_toggle_btn.visible:
 		return
 	_left_toggle_btn.text = "›" if _left_collapsed else "‹"
 	_right_toggle_btn.text = "‹" if _right_collapsed else "›"
@@ -845,6 +867,19 @@ func _layout_panel_toggles(vp: Vector2) -> void:
 		_right_toggle_btn.position = Vector2(vp.x - 22.0, vp.y * 0.4)
 	else:
 		_right_toggle_btn.position = Vector2(vp.x - right_w + 2.0, vp.y * 0.4)
+
+
+## 左/右面板占用下角开关：开启时侧面板向下延伸到底部面板下缘，底部让位
+func _on_occupy_corner_toggled(on: bool, side: String) -> void:
+	if side == "left":
+		_left_occupy_corner = on
+	else:
+		_right_occupy_corner = on
+	_layout_panel_handles()
+	_layout_bottom_panel()
+	var which := "左" if side == "left" else "右"
+	var act := "占用" if on else "让出"
+	_set_status("%s面板将%s下角" % [which, act])
 
 
 func _on_panel_toggle(side: String) -> void:
@@ -997,9 +1032,21 @@ func _build_left_panel() -> void:
 	left.offset_top = 56.0
 	left.offset_right = _panel_left_width
 	left.offset_bottom = -40.0
+	var occupy_left_btn := Button.new()
+	occupy_left_btn.toggle_mode = true
+	occupy_left_btn.text = "占用左下角"
+	occupy_left_btn.tooltip_text = "开启：左面板向下延伸占用左下角；关闭：左下角由底部面板占用"
+	occupy_left_btn.button_pressed = _left_occupy_corner
+	occupy_left_btn.pressed.connect(_on_occupy_corner_toggled.bind("left"))
+	# PanelContainer 多子项会重叠布局——按钮与滚动区装入同一 VBox
+	var left_col := VBoxContainer.new()
+	left_col.add_theme_constant_override("separation", 4)
+	left.add_child(left_col)
+	left_col.add_child(occupy_left_btn)
 	var left_scroll := ScrollContainer.new()
 	left_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	left.add_child(left_scroll)
+	left_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	left_col.add_child(left_scroll)
 	var left_box := VBoxContainer.new()
 	left_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	left_box.add_theme_constant_override("separation", 8)
@@ -1211,7 +1258,7 @@ func _build_left_panel() -> void:
 
 	left_box.add_child(_hint_label(
 		"操作说明\n\n滚轮：缩放\n中键拖拽：平移\n右键拖拽：旋转\n左键：按当前工具操作（点击地图聚焦）\nEnter/双击：结束多边形\nDelete：删除选中\nCtrl+S：保存\nCtrl+Z / Ctrl+Shift+Z：撤销 / 重做\nEsc：回到选择工具"))
-	_ui_root.add_child(left)
+	_main_panel.add_child(left)
 	_left_panel = left
 
 
@@ -1329,14 +1376,25 @@ func _build_right_panel() -> void:
 	right.offset_top = 56.0
 	right.offset_left = -_panel_right_width
 	right.offset_bottom = -40.0
+	var occupy_right_btn := Button.new()
+	occupy_right_btn.toggle_mode = true
+	occupy_right_btn.text = "占用右下角"
+	occupy_right_btn.tooltip_text = "开启：右面板向下延伸占用右下角；关闭：右下角由底部面板占用"
+	occupy_right_btn.button_pressed = _right_occupy_corner
+	occupy_right_btn.pressed.connect(_on_occupy_corner_toggled.bind("right"))
+	var right_col := VBoxContainer.new()
+	right_col.add_theme_constant_override("separation", 4)
+	right.add_child(right_col)
+	right_col.add_child(occupy_right_btn)
 	var right_scroll := ScrollContainer.new()
 	right_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	right.add_child(right_scroll)
+	right_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	right_col.add_child(right_scroll)
 	_inspector_box = VBoxContainer.new()
 	_inspector_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_inspector_box.add_theme_constant_override("separation", 6)
 	right_scroll.add_child(_inspector_box)
-	_ui_root.add_child(right)
+	_main_panel.add_child(right)
 	_right_panel = right
 
 
@@ -2145,10 +2203,11 @@ func _set_preview_mode(on: bool) -> void:
 	preview_mode = on
 	_mode_btn.set_pressed_no_signal(on)
 	_mode_btn.text = "编辑" if on else "预览"
-	_left_panel.visible = not on
-	_right_panel.visible = not on
-	_left_handle.visible = not on
-	_right_handle.visible = not on
+	if on:
+		_left_collapsed_before = _left_collapsed
+		_left_collapsed = true  # 预览下左面板始终收起
+	else:
+		_left_collapsed = _left_collapsed_before
 	_layout_panel_handles()  # 收起态/把手/toggle 显隐统一由布局函数管理
 	camera.set_left_pan(false)
 	_cancel_tool_progress()
@@ -4263,12 +4322,12 @@ func _build_bottom_panel() -> void:
 	v.add_child(_bottom_regions_box)
 
 	_bottom_panel.add_child(v)
-	_ui_root.add_child(_bottom_panel)
+	_main_panel.add_child(_bottom_panel)
 	_bottom_resize_handle = ColorRect.new()
 	_bottom_resize_handle.color = Color(1.0, 1.0, 1.0, 0.12)
 	_bottom_resize_handle.mouse_default_cursor_shape = Control.CURSOR_VSIZE
 	_bottom_resize_handle.gui_input.connect(_on_bottom_resize_input)
-	_ui_root.add_child(_bottom_resize_handle)
+	_main_panel.add_child(_bottom_resize_handle)
 	_bottom_collapsed = bool(Store.get_editor_setting("bottom_panel_collapsed", false))
 	_rebuild_bottom_panel()
 
@@ -4289,9 +4348,9 @@ func _layout_bottom_panel() -> void:
 	_bottom_panel.anchor_top = 1.0
 	_bottom_panel.anchor_right = 1.0
 	_bottom_panel.anchor_bottom = 1.0
-	# 宽度跟随左右面板：收起侧/预览不占宽
-	var left_w: float = 0.0 if (preview_mode or _left_collapsed) else _panel_left_width
-	var right_w: float = 0.0 if (preview_mode or _right_collapsed) else _panel_right_width
+	# 宽度跟随左右面板：收起/预览/侧面板占用下角时不占该侧
+	var left_w: float = _panel_left_width if (_left_occupy_corner and not _left_collapsed) else 0.0
+	var right_w: float = _panel_right_width if (_right_occupy_corner and not _right_collapsed) else 0.0
 	_bottom_panel.offset_left = left_w
 	_bottom_panel.offset_right = -right_w
 	_bottom_panel.offset_bottom = -32.0
@@ -4440,7 +4499,15 @@ func _make_bottom_region_panel(region: Dictionary, width: float) -> PanelContain
 	var kind := String(region.get("type", "text_image"))
 	var content: Control = _make_legend_region_content(region) if kind == "legend" \
 		else _make_text_image_region_content(region)
-	panel.add_child(content)
+	# 内容超出区域时滚动（横向禁用，纵向自动出现滚动条）
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.add_child(content)
+	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	panel.add_child(scroll)
 	if not preview_mode:
 		# 编辑模式：内容全部不拦截鼠标（TextureRect 等默认 STOP 会吃掉点击，
 		# 导致区域无法选中），点击统一落到面板 gui_input → 选中
@@ -4834,7 +4901,11 @@ func _on_legend_item_clicked(owner_map_id: String, item: Dictionary) -> void:
 	_legend_list_active = true
 	_legend_list_map_id = owner_map_id
 	_legend_list_icon = String(item.get("icon_path", ""))
-	_right_panel.visible = true
+	if _right_collapsed:
+		_preview_right_was_collapsed = true
+		_right_collapsed = false
+		_layout_panel_handles()
+	_layout_bottom_panel()
 	_rebuild_inspector()
 
 
@@ -4880,7 +4951,11 @@ func _build_legend_list_inspector() -> void:
 
 func _on_legend_list_close() -> void:
 	_legend_list_active = false
-	_right_panel.visible = false  # 预览模式下面板默认隐藏，关闭列表即恢复
+	if _preview_right_was_collapsed:
+		_preview_right_was_collapsed = false
+		_right_collapsed = true  # 恢复点击图例前的收起状态
+	_layout_panel_handles()
+	_layout_bottom_panel()
 
 
 func _goto_legend_component(map_id: String, comp_id: String) -> void:
