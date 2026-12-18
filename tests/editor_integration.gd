@@ -1302,6 +1302,48 @@ func _run() -> void:
 	editor._panel_drag_to(editor._panel_left_width - 50.0)  # 还原
 	editor._left_occupy_corner = false
 	editor._layout_bottom_panel()
+
+	# 39b. 同一条边：占角时左面板右边界 ≡ 下面板左边界 ≡ 贯穿拖拽条
+	var left_w_base39: float = editor._panel_left_width
+	editor._left_occupy_corner = true
+	editor._layout_panel_handles()
+	editor._layout_bottom_panel()
+	await get_tree().process_frame
+	var edge39: float = editor._left_panel_width_eff()
+	_check(absf(editor._left_panel.offset_right - edge39) < 0.01
+		and absf(editor._bottom_panel.offset_left - edge39) < 0.01,
+		"占角时下面板左边界=左面板右边界（同一条边 x=%.0f）" % edge39)
+	var lh39b: Control = editor._left_handle
+	var vp_h39: float = get_viewport().get_visible_rect().size.y
+	_check(absf(lh39b.position.y + lh39b.size.y - (vp_h39 - 32.0)) < 2.0
+		and absf((lh39b.position.x + 4.0) - edge39) < 2.0,
+		"占角时拖拽条贯穿到状态栏上缘（同一条可拖边）")
+	# 拖拽中两条边严格同步（同一 x）
+	editor._panel_drag_side = "left"
+	editor._panel_drag_offset = 0.0
+	editor._panel_drag_to(480.0)  # 480 在 PANEL_LEFT_MAX(500) 内
+	_check(absf(editor._left_panel.offset_right - 480.0) < 0.01
+		and absf(editor._bottom_panel.offset_left - 480.0) < 0.01
+		and absf(editor._left_panel_width_eff() - 480.0) < 0.01,
+		"拖拽时左面板右边界与下面板左边界同步（同一条边）")
+	editor._panel_drag_to(left_w_base39)
+	editor._panel_drag_side = ""
+	# 非占角：拖拽条止于下面板上缘（不悬浮伸进下面板、不遮下面板交互）
+	editor._left_occupy_corner = false
+	editor._layout_panel_handles()
+	editor._layout_bottom_panel()
+	await get_tree().process_frame
+	var bp_top39b: float = editor._bottom_panel.position.y
+	_check(absf(lh39b.position.y + lh39b.size.y - bp_top39b) < 2.0,
+		"非占角时拖拽条止于下面板上缘（伸进下面板=遮交互的旧 bug）")
+	_check(editor._left_panel_width_eff() >= editor._panel_left_width, "有效宽度含 min 宽下限")
+	editor._left_occupy_corner = true
+	editor._layout_panel_handles()
+	editor._layout_bottom_panel()
+	editor._left_occupy_corner = false
+	editor._layout_panel_handles()
+	editor._layout_bottom_panel()
+
 	# 底部面板高度：上缘拖拽条（真实 gui_input 事件路径）
 	var h39_before: float = editor._bottom_h
 	var rpress39 := InputEventMouseButton.new()

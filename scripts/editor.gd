@@ -750,6 +750,23 @@ func _build_ui_panels() -> void:
 		get_viewport().size_changed.connect(_layout_panel_handles)
 
 
+## 侧面板有效宽度（唯一边界来源）：设置值与内容 min 宽取大者。
+## 锚定控件的 rect 会被 min 宽撑大，若下面板/拖拽条直接用设置值定位，
+## 内容较宽时左面板右边界与下面板左边界会错开成两条边——所有布局统一走这里。
+func _left_panel_width_eff() -> float:
+	var min_w := 0.0
+	if _left_panel != null and is_instance_valid(_left_panel):
+		min_w = _left_panel.get_combined_minimum_size().x
+	return maxf(_panel_left_width, min_w)
+
+
+func _right_panel_width_eff() -> float:
+	var min_w := 0.0
+	if _right_panel != null and is_instance_valid(_right_panel):
+		min_w = _right_panel.get_combined_minimum_size().x
+	return maxf(_panel_right_width, min_w)
+
+
 ## 面板宽度拖拽条：贴在面板内缘，悬停显示左右箭头光标
 func _make_panel_handle(side: String) -> Control:
 	var h := ColorRect.new()
@@ -769,11 +786,12 @@ func _on_panel_handle_input(event: InputEvent, side: String) -> void:
 			var press_x := (h.get_global_transform() * (event as InputEventMouseButton).position).x
 			# 面板可能被内容 min 宽撑得比设置值宽（handle 贴实际边缘）。若以设置值为
 			# 拖拽基准，鼠标位移要先“吃掉”两者的差值，向窄方向才生效（表现为按住
-			# 拖一段距离面板才动）——按下瞬间把设置值对齐实际显示宽，双向即时响应
-			if side == "left" and _left_panel != null and is_instance_valid(_left_panel):
-				_panel_left_width = clampf(_left_panel.size.x, PANEL_LEFT_MIN, PANEL_LEFT_MAX)
-			elif side == "right" and _right_panel != null and is_instance_valid(_right_panel):
-				_panel_right_width = clampf(_right_panel.size.x, PANEL_RIGHT_MIN, PANEL_RIGHT_MAX)
+			# 拖一段距离面板才动）——按下瞬间把设置值对齐实际显示宽，双向即时响应。
+			# 用即时公式而非 size.x：拖拽中 offset 刚改过、size 要到帧末才重排，会滞后一帧
+			if side == "left":
+				_panel_left_width = clampf(_left_panel_width_eff(), PANEL_LEFT_MIN, PANEL_LEFT_MAX)
+			else:
+				_panel_right_width = clampf(_right_panel_width_eff(), PANEL_RIGHT_MIN, PANEL_RIGHT_MAX)
 			var edge_x := _panel_left_width if side == "left" \
 				else float(get_viewport().get_visible_rect().size.x) - _panel_right_width
 			_panel_drag_side = side
@@ -810,10 +828,9 @@ func _layout_panel_handles() -> void:
 	if _left_handle == null or _right_handle == null:
 		return
 	var vp := get_viewport().get_visible_rect().size
-	# 用面板实际显示宽度（内容 min 宽可能把面板撑得比设置值宽，线必须贴实际边缘，
-	# 否则钳制后线还会继续移动而面板不动）
-	var left_w: float = _left_panel.size.x if _left_panel != null and is_instance_valid(_left_panel) else _panel_left_width
-	var right_w: float = _right_panel.size.x if _right_panel != null and is_instance_valid(_right_panel) else _panel_right_width
+	# 边界唯一来源：设置值与内容 min 宽取大者（与下面板左/右边界严格同一条边）
+	var left_w := _left_panel_width_eff()
+	var right_w := _right_panel_width_eff()
 	# 左右面板收起时面板隐藏，拖拽条与把手贴屏幕边缘只剩展开把手
 	var bottom_eff := (BOTTOM_H_COLLAPSED if _bottom_collapsed else _bottom_h)
 	var left_hidden: bool = _left_collapsed  # 预览下左面板始终收起（_set_preview_mode 强制）
@@ -824,13 +841,15 @@ func _layout_panel_handles() -> void:
 		_left_panel.offset_bottom = -32.0 if _left_occupy_corner else -32.0 - bottom_eff
 	_left_handle.visible = not left_hidden
 	_left_handle.position = Vector2(left_w - 3.0, 56.0)
-	_left_handle.size = Vector2(8.0, vp.y - 96.0 - (bottom_eff if _left_occupy_corner else 0.0))
+	# 拖拽条覆盖整条边界：占角时左面板右边界 ≡ 下面板左边界为同一条贯穿边
+	# （到状态栏上缘）；非占角时止于下面板上缘，不悬浮伸进下面板区域
+	_left_handle.size = Vector2(8.0, vp.y - 88.0 - (0.0 if _left_occupy_corner else bottom_eff))
 	if _right_panel != null and is_instance_valid(_right_panel):
 		_right_panel.visible = not right_hidden
 		_right_panel.offset_bottom = -32.0 if _right_occupy_corner else -32.0 - bottom_eff
 	_right_handle.visible = not right_hidden
 	_right_handle.position = Vector2(vp.x - right_w - 5.0, 56.0)
-	_right_handle.size = Vector2(8.0, vp.y - 96.0 - (bottom_eff if _right_occupy_corner else 0.0))
+	_right_handle.size = Vector2(8.0, vp.y - 88.0 - (0.0 if _right_occupy_corner else bottom_eff))
 	_layout_panel_toggles(vp)
 
 
@@ -857,8 +876,8 @@ func _layout_panel_toggles(vp: Vector2) -> void:
 	_right_toggle_btn.text = "‹" if _right_collapsed else "›"
 	_left_toggle_btn.tooltip_text = "展开左面板" if _left_collapsed else "收起左面板"
 	_right_toggle_btn.tooltip_text = "展开右面板" if _right_collapsed else "收起右面板"
-	var left_w: float = _left_panel.size.x if _left_panel != null and is_instance_valid(_left_panel) else _panel_left_width
-	var right_w: float = _right_panel.size.x if _right_panel != null and is_instance_valid(_right_panel) else _panel_right_width
+	var left_w := _left_panel_width_eff()
+	var right_w := _right_panel_width_eff()
 	if _left_collapsed:
 		_left_toggle_btn.position = Vector2(2.0, vp.y * 0.4)
 	else:
@@ -4348,9 +4367,10 @@ func _layout_bottom_panel() -> void:
 	_bottom_panel.anchor_top = 1.0
 	_bottom_panel.anchor_right = 1.0
 	_bottom_panel.anchor_bottom = 1.0
-	# 宽度跟随左右面板：收起/预览/侧面板占用下角时不占该侧
-	var left_w: float = _panel_left_width if (_left_occupy_corner and not _left_collapsed) else 0.0
-	var right_w: float = _panel_right_width if (_right_occupy_corner and not _right_collapsed) else 0.0
+	# 边界与侧面板右/左边界严格同一条边（同一来源，含 min 宽撑大的实际值）：
+	# 占角时下面板左边界 = 左面板右边界；非占角时下面板占该侧下角（全宽到边）
+	var left_w := _left_panel_width_eff() if (_left_occupy_corner and not _left_collapsed) else 0.0
+	var right_w := _right_panel_width_eff() if (_right_occupy_corner and not _right_collapsed) else 0.0
 	_bottom_panel.offset_left = left_w
 	_bottom_panel.offset_right = -right_w
 	_bottom_panel.offset_bottom = -32.0
@@ -4399,11 +4419,13 @@ func _rebuild_bottom_panel() -> void:
 		empty.modulate = Color(1, 1, 1, 0.5)
 		_bottom_regions_box.add_child(empty)
 		return
-	# avail 必须用稳定来源（视口 - 面板宽度设置）。用 regions_box.size.x 会形成
-	# 正反馈：区域 min 宽总和 = avail + 分隔条/间距 > avail → 撑大面板 →
-	# 下次 rebuild 用更大的 size → 每次点击/重建整体加宽
+	# avail 必须用稳定来源（与 _layout_bottom_panel 的边界公式完全一致，含收起侧
+	# 不占宽）。用 regions_box.size.x 会形成正反馈：区域 min 宽总和 = avail + 分隔
+	# 条/间距 > avail → 撑大面板 → 下次 rebuild 用更大的 size → 每次点击/重建加宽
 	var vp_w: float = get_viewport().get_visible_rect().size.x
-	var panel_w: float = vp_w if preview_mode else vp_w - _panel_left_width - _panel_right_width
+	var left_w := _left_panel_width_eff() if (_left_occupy_corner and not _left_collapsed) else 0.0
+	var right_w := _right_panel_width_eff() if (_right_occupy_corner and not _right_collapsed) else 0.0
+	var panel_w: float = maxf(vp_w - left_w - right_w, 200.0)
 	var avail: float = maxf(panel_w - 40.0 - 6.0 * float(regions.size() - 1), 200.0)
 	var total_ratio := 0.0
 	for r: Dictionary in regions:
