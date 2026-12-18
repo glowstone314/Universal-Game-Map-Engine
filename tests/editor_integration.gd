@@ -1283,8 +1283,8 @@ func _run() -> void:
 	_check(absf(editor._bottom_panel.offset_left) < 0.01, "左面板收起后底部面板占全宽")
 	editor._on_panel_toggle("left")
 	_check(not editor._left_collapsed and editor._left_panel.visible
-		and absf(editor._bottom_panel.offset_left) < 0.01,
-		"左面板展开恢复（未占角：底部占左下角）")
+		and absf(editor._bottom_panel.offset_left - editor._left_panel_width_eff()) < 0.01,
+		"左面板展开恢复（下面板左边界=左面板右边界）")
 	# 右面板收起 → 底部右侧占全宽
 	editor._on_panel_toggle("right")
 	_check(editor._right_collapsed and not editor._right_panel.visible
@@ -1303,21 +1303,22 @@ func _run() -> void:
 	editor._left_occupy_corner = false
 	editor._layout_bottom_panel()
 
-	# 39b. 同一条边：占角时左面板右边界 ≡ 下面板左边界 ≡ 贯穿拖拽条
+	# 39b. 同一条边：左面板右边界 ≡ 下面板左边界 ≡ 贯穿拖拽条（不依赖占角开关）
 	var left_w_base39: float = editor._panel_left_width
-	editor._left_occupy_corner = true
-	editor._layout_panel_handles()
-	editor._layout_bottom_panel()
-	await get_tree().process_frame
-	var edge39: float = editor._left_panel_width_eff()
-	_check(absf(editor._left_panel.offset_right - edge39) < 0.01
-		and absf(editor._bottom_panel.offset_left - edge39) < 0.01,
-		"占角时下面板左边界=左面板右边界（同一条边 x=%.0f）" % edge39)
+	for occ39 in [true, false]:
+		editor._left_occupy_corner = occ39
+		editor._layout_panel_handles()
+		editor._layout_bottom_panel()
+		await get_tree().process_frame
+		var edge39: float = editor._left_panel_width_eff()
+		_check(absf(editor._left_panel.offset_right - edge39) < 0.01
+			and absf(editor._bottom_panel.offset_left - edge39) < 0.01,
+			"%s下面板左边界=左面板右边界（同一条边 x=%.0f）" % ["占角：" if occ39 else "非占角：", edge39])
 	var lh39b: Control = editor._left_handle
 	var vp_h39: float = get_viewport().get_visible_rect().size.y
 	_check(absf(lh39b.position.y + lh39b.size.y - (vp_h39 - 32.0)) < 2.0
-		and absf((lh39b.position.x + 4.0) - edge39) < 2.0,
-		"占角时拖拽条贯穿到状态栏上缘（同一条可拖边）")
+		and absf((lh39b.position.x + 4.0) - editor._left_panel_width_eff()) < 2.0,
+		"拖拽条贯穿到状态栏上缘（同一条可拖边，覆盖下面板段）")
 	# 拖拽中两条边严格同步（同一 x）
 	editor._panel_drag_side = "left"
 	editor._panel_drag_offset = 0.0
@@ -1328,21 +1329,20 @@ func _run() -> void:
 		"拖拽时左面板右边界与下面板左边界同步（同一条边）")
 	editor._panel_drag_to(left_w_base39)
 	editor._panel_drag_side = ""
-	# 非占角：拖拽条止于下面板上缘（不悬浮伸进下面板、不遮下面板交互）
-	editor._left_occupy_corner = false
-	editor._layout_panel_handles()
-	editor._layout_bottom_panel()
-	await get_tree().process_frame
-	var bp_top39b: float = editor._bottom_panel.position.y
-	_check(absf(lh39b.position.y + lh39b.size.y - bp_top39b) < 2.0,
-		"非占角时拖拽条止于下面板上缘（伸进下面板=遮交互的旧 bug）")
 	_check(editor._left_panel_width_eff() >= editor._panel_left_width, "有效宽度含 min 宽下限")
-	editor._left_occupy_corner = true
-	editor._layout_panel_handles()
-	editor._layout_bottom_panel()
 	editor._left_occupy_corner = false
 	editor._layout_panel_handles()
 	editor._layout_bottom_panel()
+
+	# 占角按钮真实信号路径：toggled(on) → 状态生效（pressed 缺参曾致按钮无效）
+	editor._left_panel.get_child(0).get_child(0).toggled.emit(true)
+	_check(editor._left_occupy_corner, "左占角按钮 toggled 信号生效")
+	editor._left_panel.get_child(0).get_child(0).toggled.emit(false)
+	_check(not editor._left_occupy_corner, "左占角按钮取消生效")
+	editor._right_panel.get_child(0).get_child(0).toggled.emit(true)
+	_check(editor._right_occupy_corner, "右占角按钮 toggled 信号生效")
+	editor._right_panel.get_child(0).get_child(0).toggled.emit(false)
+	_check(not editor._right_occupy_corner, "右占角按钮取消生效")
 
 	# 底部面板高度：上缘拖拽条（真实 gui_input 事件路径）
 	var h39_before: float = editor._bottom_h
@@ -1357,6 +1357,11 @@ func _run() -> void:
 	editor._on_bottom_resize_input(rmot39)
 	_check(absf(editor._bottom_h - (h39_before + 60.0)) < 0.01
 		or editor._bottom_h == editor.BOTTOM_H_MAX, "向上拖动底部面板变高（%f）" % editor._bottom_h)
+	# 高度拖拽时侧面板下缘同步（非占角：下缘 = -32 - 新高度）
+	var expect_lb39: float = -32.0 - editor._bottom_h
+	_check(absf(editor._left_panel.offset_bottom - expect_lb39) < 1.0
+		and absf(editor._right_panel.offset_bottom - expect_lb39) < 1.0,
+		"高度拖拽时左右面板下缘同步")
 	_check(absf(editor._bottom_panel.size.y - _bottom_h_editor(editor)) < 1.0
 		or editor._bottom_panel.size.y >= editor.BOTTOM_H_MIN, "面板高度应用到布局")
 	var rrel39 := InputEventMouseButton.new()
@@ -1370,6 +1375,29 @@ func _run() -> void:
 	editor._bottom_h = 190.0
 	Store.set_editor_setting("bottom_panel_h", 190.0)
 	editor._layout_bottom_panel()
+
+	# 39c. 预览模式下可调底面板高度（拖拽条可见 + 拖拽生效）
+	editor._set_preview_mode(true)
+	await get_tree().process_frame
+	_check(editor._bottom_resize_handle.visible and not editor._bottom_collapsed,
+		"预览下高度拖拽条可见")
+	var h39c: float = editor._bottom_h
+	var ppress39 := InputEventMouseButton.new()
+	ppress39.button_index = MOUSE_BUTTON_LEFT
+	ppress39.pressed = true
+	ppress39.global_position = Vector2(600.0, editor._bottom_panel.position.y)
+	editor._on_bottom_resize_input(ppress39)
+	_check(editor._bottom_drag_idx == -2, "预览下按下进入高度拖拽")
+	var pmot39 := InputEventMouseMotion.new()
+	pmot39.global_position = Vector2(600.0, editor._bottom_panel.position.y - 40.0)
+	editor._on_bottom_resize_input(pmot39)
+	_check(absf(editor._bottom_h - (h39c + 40.0)) < 0.01 or editor._bottom_h == editor.BOTTOM_H_MAX,
+		"预览下拖动高度生效（%f）" % editor._bottom_h)
+	editor._set_preview_mode(false)
+	editor._bottom_h = 190.0
+	Store.set_editor_setting("bottom_panel_h", 190.0)
+	editor._layout_bottom_panel()
+	await get_tree().process_frame
 
 	# 清理
 	store.delete_project(pid)

@@ -841,15 +841,15 @@ func _layout_panel_handles() -> void:
 		_left_panel.offset_bottom = -32.0 if _left_occupy_corner else -32.0 - bottom_eff
 	_left_handle.visible = not left_hidden
 	_left_handle.position = Vector2(left_w - 3.0, 56.0)
-	# 拖拽条覆盖整条边界：占角时左面板右边界 ≡ 下面板左边界为同一条贯穿边
-	# （到状态栏上缘）；非占角时止于下面板上缘，不悬浮伸进下面板区域
-	_left_handle.size = Vector2(8.0, vp.y - 88.0 - (0.0 if _left_occupy_corner else bottom_eff))
+	# 下面板左边界恒 = 左面板右边界（收起才让位），整条边从工具栏下贯穿到状态栏上缘，
+	# 在左面板段和下面板段都可拖——是同一条边
+	_left_handle.size = Vector2(8.0, vp.y - 88.0)
 	if _right_panel != null and is_instance_valid(_right_panel):
 		_right_panel.visible = not right_hidden
 		_right_panel.offset_bottom = -32.0 if _right_occupy_corner else -32.0 - bottom_eff
 	_right_handle.visible = not right_hidden
 	_right_handle.position = Vector2(vp.x - right_w - 5.0, 56.0)
-	_right_handle.size = Vector2(8.0, vp.y - 88.0 - (0.0 if _right_occupy_corner else bottom_eff))
+	_right_handle.size = Vector2(8.0, vp.y - 88.0)
 	_layout_panel_toggles(vp)
 
 
@@ -930,6 +930,7 @@ func _on_bottom_resize_input(event: InputEvent) -> void:
 		var gy: float = (event as InputEventMouseMotion).global_position.y
 		_bottom_h = clampf(_bottom_drag_pair.x - (gy - _bottom_drag_x), BOTTOM_H_MIN, BOTTOM_H_MAX)
 		_layout_bottom_panel()
+		_layout_panel_handles()  # 侧面板下缘贴下面板上缘，高度变了必须同步（否则差一段旧高度）
 
 
 ## 悬停注释卡片：跟随鼠标的浮动面板，内容来自组件的 tooltip 数据
@@ -1054,9 +1055,10 @@ func _build_left_panel() -> void:
 	var occupy_left_btn := Button.new()
 	occupy_left_btn.toggle_mode = true
 	occupy_left_btn.text = "占用左下角"
-	occupy_left_btn.tooltip_text = "开启：左面板向下延伸占用左下角；关闭：左下角由底部面板占用"
+	occupy_left_btn.tooltip_text = "开启：左面板向下延伸占用左下角；关闭：左面板止于底部面板上缘（左下角露出地图）"
 	occupy_left_btn.button_pressed = _left_occupy_corner
-	occupy_left_btn.pressed.connect(_on_occupy_corner_toggled.bind("left"))
+	# 必须用 toggled 信号：pressed 无参数，而回调需要 (on, side)，点击会因参数不足报错不执行
+	occupy_left_btn.toggled.connect(_on_occupy_corner_toggled.bind("left"))
 	# PanelContainer 多子项会重叠布局——按钮与滚动区装入同一 VBox
 	var left_col := VBoxContainer.new()
 	left_col.add_theme_constant_override("separation", 4)
@@ -1398,9 +1400,9 @@ func _build_right_panel() -> void:
 	var occupy_right_btn := Button.new()
 	occupy_right_btn.toggle_mode = true
 	occupy_right_btn.text = "占用右下角"
-	occupy_right_btn.tooltip_text = "开启：右面板向下延伸占用右下角；关闭：右下角由底部面板占用"
+	occupy_right_btn.tooltip_text = "开启：右面板向下延伸占用右下角；关闭：右面板止于底部面板上缘（右下角露出地图）"
 	occupy_right_btn.button_pressed = _right_occupy_corner
-	occupy_right_btn.pressed.connect(_on_occupy_corner_toggled.bind("right"))
+	occupy_right_btn.toggled.connect(_on_occupy_corner_toggled.bind("right"))
 	var right_col := VBoxContainer.new()
 	right_col.add_theme_constant_override("separation", 4)
 	right.add_child(right_col)
@@ -4367,17 +4369,18 @@ func _layout_bottom_panel() -> void:
 	_bottom_panel.anchor_top = 1.0
 	_bottom_panel.anchor_right = 1.0
 	_bottom_panel.anchor_bottom = 1.0
-	# 边界与侧面板右/左边界严格同一条边（同一来源，含 min 宽撑大的实际值）：
-	# 占角时下面板左边界 = 左面板右边界；非占角时下面板占该侧下角（全宽到边）
-	var left_w := _left_panel_width_eff() if (_left_occupy_corner and not _left_collapsed) else 0.0
-	var right_w := _right_panel_width_eff() if (_right_occupy_corner and not _right_collapsed) else 0.0
+	# 边界与侧面板右/左边界严格同一条边（同一来源，含 min 宽撑大的实际值），
+	# 不随占角开关变化——占角开关只控制侧面板是否向下延伸，不改变这条边的 x。
+	# 侧面板收起时下面板占全宽
+	var left_w := 0.0 if _left_collapsed else _left_panel_width_eff()
+	var right_w := 0.0 if _right_collapsed else _right_panel_width_eff()
 	_bottom_panel.offset_left = left_w
 	_bottom_panel.offset_right = -right_w
 	_bottom_panel.offset_bottom = -32.0
 	_bottom_panel.offset_top = -32.0 - h
-	# 高度拖拽条贴面板上缘（折叠时隐藏）
+	# 高度拖拽条贴面板上缘（折叠时隐藏；预览下也可调高度）
 	if _bottom_resize_handle != null and is_instance_valid(_bottom_resize_handle):
-		_bottom_resize_handle.visible = not _bottom_collapsed and not preview_mode
+		_bottom_resize_handle.visible = not _bottom_collapsed
 		_bottom_resize_handle.position = Vector2(_bottom_panel.position.x, _bottom_panel.position.y - 3.0)
 		_bottom_resize_handle.size = Vector2(_bottom_panel.size.x, 6.0)
 
@@ -4423,8 +4426,9 @@ func _rebuild_bottom_panel() -> void:
 	# 不占宽）。用 regions_box.size.x 会形成正反馈：区域 min 宽总和 = avail + 分隔
 	# 条/间距 > avail → 撑大面板 → 下次 rebuild 用更大的 size → 每次点击/重建加宽
 	var vp_w: float = get_viewport().get_visible_rect().size.x
-	var left_w := _left_panel_width_eff() if (_left_occupy_corner and not _left_collapsed) else 0.0
-	var right_w := _right_panel_width_eff() if (_right_occupy_corner and not _right_collapsed) else 0.0
+	# 与 _layout_bottom_panel 的边界公式完全一致（同一条边，含收起侧不占宽）
+	var left_w := 0.0 if _left_collapsed else _left_panel_width_eff()
+	var right_w := 0.0 if _right_collapsed else _right_panel_width_eff()
 	var panel_w: float = maxf(vp_w - left_w - right_w, 200.0)
 	var avail: float = maxf(panel_w - 40.0 - 6.0 * float(regions.size() - 1), 200.0)
 	var total_ratio := 0.0
