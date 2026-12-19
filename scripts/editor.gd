@@ -661,7 +661,7 @@ func _on_icon_lib_pick(index: int) -> void:
 				_set_status("先在底部面板选中一个图文区域")
 				return
 			_begin_mutation("添加区域图片")
-			(region_r["images"] as Array).append(rel)
+			(region_r["images"] as Array).append({"path": rel, "scale": 1.0})
 			_commit_mutation()
 			_after_mutation()
 		"legend_item":
@@ -4257,7 +4257,7 @@ func _on_file_selected(path: String) -> void:
 			if region9.is_empty():
 				return
 			_begin_mutation("添加区域图片")
-			(region9["images"] as Array).append(rel9)
+			(region9["images"] as Array).append({"path": rel9, "scale": 1.0})
 			_commit_mutation()
 			Store.upsert_icon_library(project_data, rel9)
 			_after_mutation()
@@ -4662,31 +4662,54 @@ func _on_bottom_region_delete() -> void:
 
 # ---------- 区域内容渲染 ----------
 
+## 兼容旧数据：images 元素曾是纯路径字符串，现迁移为 {path, scale}
+func _bottom_image_path(img) -> String:
+	return String(img.get("path", "")) if img is Dictionary else String(img)
+
+
+func _bottom_image_scale(img) -> float:
+	return float(img.get("scale", 1.0)) if img is Dictionary else 1.0
+
+
 func _make_text_image_region_content(region: Dictionary) -> Control:
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 4)
 	var imgs_row := HBoxContainer.new()
 	imgs_row.add_theme_constant_override("separation", 4)
-	for img_path: String in region.get("images", []):
+	var has_imgs := false
+	for img in region.get("images", []):
+		has_imgs = true
 		var tr := TextureRect.new()
-		tr.texture = Store.load_texture_from_project(project_id, img_path)
+		tr.texture = Store.load_texture_from_project(project_id, _bottom_image_path(img))
 		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		tr.custom_minimum_size = Vector2(48, 48)
+		tr.custom_minimum_size = Vector2(48.0, 48.0) * maxf(_bottom_image_scale(img), 0.05)
 		imgs_row.add_child(tr)
-	if not (region.get("images", []) as Array).is_empty():
+	var has_texts := not (region.get("texts", []) as Array).is_empty()
+	# 图文位置：图片行在文本上方（默认）或文本下方
+	if has_imgs and has_texts and String(region.get("image_pos", "top")) == "bottom":
+		_append_bottom_text_labels(region, v)
 		v.add_child(imgs_row)
-	for t: Dictionary in region.get("texts", []):
-		var lbl := Label.new()
-		lbl.text = String(t.get("content", ""))
-		lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		v.add_child(lbl)
-	if (region.get("texts", []) as Array).is_empty() and (region.get("images", []) as Array).is_empty():
+	else:
+		if has_imgs:
+			v.add_child(imgs_row)
+		_append_bottom_text_labels(region, v)
+	if not has_imgs and not has_texts:
 		var hint := Label.new()
 		hint.text = "（空图文区域）"
 		hint.modulate = Color(1, 1, 1, 0.4)
 		v.add_child(hint)
 	return v
+
+
+func _append_bottom_text_labels(region: Dictionary, v: VBoxContainer) -> void:
+	for t: Dictionary in region.get("texts", []):
+		var lbl := Label.new()
+		lbl.text = String(t.get("content", ""))
+		lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		lbl.add_theme_font_size_override("font_size", int(t.get("font_size", 16)))
+		lbl.add_theme_color_override("font_color", Color(String(t.get("color", "#ffffff"))))
+		v.add_child(lbl)
 
 
 ## 图例区域的拥有地图（source_map_id 指向其他地图时显示其图例）
@@ -4935,6 +4958,14 @@ func _build_bottom_region_inspector() -> bool:
 
 
 func _build_text_image_region_inspector(region: Dictionary) -> void:
+	_section_header_into(_inspector_box, "图文位置")
+	var pos_opt := OptionButton.new()
+	pos_opt.add_item("图片在上方")
+	pos_opt.add_item("图片在下方")
+	pos_opt.select(1 if String(region.get("image_pos", "top")) == "bottom" else 0)
+	pos_opt.item_selected.connect(_on_bottom_image_pos_selected.bind(region))
+	_inspector_box.add_child(pos_opt)
+
 	_section_header_into(_inspector_box, "文本")
 	var texts: Array = region.get("texts", [])
 	for i in texts.size():
@@ -4945,6 +4976,21 @@ func _build_text_image_region_inspector(region: Dictionary) -> void:
 		edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		edit.text_submitted.connect(_on_bottom_text_submitted.bind(region, i))
 		row.add_child(edit)
+		var size_spin := SpinBox.new()
+		size_spin.min_value = 8.0
+		size_spin.max_value = 72.0
+		size_spin.step = 1.0
+		size_spin.value = float((texts[i] as Dictionary).get("font_size", 16))
+		size_spin.custom_minimum_size = Vector2(56, 0)
+		size_spin.tooltip_text = "文字大小"
+		size_spin.value_changed.connect(_on_bottom_text_size_changed.bind(region, i))
+		row.add_child(size_spin)
+		var color_btn := ColorPickerButton.new()
+		color_btn.color = Color(String((texts[i] as Dictionary).get("color", "#ffffff")))
+		color_btn.custom_minimum_size = Vector2(28, 28)
+		color_btn.tooltip_text = "文字颜色"
+		color_btn.color_changed.connect(_on_bottom_text_color_changed.bind(region, i))
+		row.add_child(color_btn)
 		row.add_child(_del_button(_on_bottom_del_text.bind(region, i)))
 		_inspector_box.add_child(row)
 	var add_text_btn := Button.new()
@@ -4958,10 +5004,19 @@ func _build_text_image_region_inspector(region: Dictionary) -> void:
 		var row2 := HBoxContainer.new()
 		row2.add_theme_constant_override("separation", 4)
 		var name_lbl := Label.new()
-		name_lbl.text = String(images[i]).get_file()
+		name_lbl.text = _bottom_image_path(images[i]).get_file()
 		name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		name_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		row2.add_child(name_lbl)
+		var sc_spin := SpinBox.new()
+		sc_spin.min_value = 0.1
+		sc_spin.max_value = 4.0
+		sc_spin.step = 0.1
+		sc_spin.value = _bottom_image_scale(images[i])
+		sc_spin.custom_minimum_size = Vector2(56, 0)
+		sc_spin.tooltip_text = "图片缩放（基准 48px）"
+		sc_spin.value_changed.connect(_on_bottom_img_scale_changed.bind(region, i))
+		row2.add_child(sc_spin)
 		row2.add_child(_del_button(_on_bottom_del_image.bind(region, i)))
 		_inspector_box.add_child(row2)
 	var img_btn_row := HBoxContainer.new()
@@ -5077,6 +5132,40 @@ func _on_bottom_del_image(region: Dictionary, index: int) -> void:
 	images.remove_at(index)
 	_commit_mutation()
 	_after_mutation()
+
+
+func _on_bottom_image_pos_selected(index: int, region: Dictionary) -> void:
+	_begin_mutation("修改图文位置")
+	region["image_pos"] = "bottom" if index == 1 else "top"
+	_commit_mutation()
+	_after_mutation()
+
+
+func _on_bottom_text_size_changed(value: float, region: Dictionary, index: int) -> void:
+	var texts: Array = region.get("texts", [])
+	if index < 0 or index >= texts.size():
+		return
+	# 与组件图标微调同模式：直接改数据 + 只刷显示，不重建检查器
+	# （SpinBox 拖动中重建会销毁控件打断输入）；落盘随 Ctrl+S
+	(texts[index] as Dictionary)["font_size"] = int(value)
+	_rebuild_bottom_panel()
+
+
+func _on_bottom_text_color_changed(color: Color, region: Dictionary, index: int) -> void:
+	var texts: Array = region.get("texts", [])
+	if index < 0 or index >= texts.size():
+		return
+	(texts[index] as Dictionary)["color"] = color.to_html(false)
+	_rebuild_bottom_panel()
+
+
+func _on_bottom_img_scale_changed(value: float, region: Dictionary, index: int) -> void:
+	var images: Array = region.get("images", [])
+	if index < 0 or index >= images.size():
+		return
+	# 旧数据为纯路径字符串，先迁移为 {path, scale}
+	images[index] = {"path": _bottom_image_path(images[index]), "scale": value}
+	_rebuild_bottom_panel()
 
 
 func _on_bottom_source_selected(index: int, region: Dictionary, map_ids: Array) -> void:
