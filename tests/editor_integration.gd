@@ -1215,22 +1215,28 @@ func _run() -> void:
 	editor._on_bottom_img_scale_changed(1.5, region38a, 0)
 	_check(absf(float((region38a["images"][0] as Dictionary).get("scale", 0.0)) - 1.5) < 0.01,
 		"图片缩放写入（旧字符串数据迁移为字典）")
-	editor._on_bottom_img_offset_changed(30.0, 0, region38a, 0)
-	editor._on_bottom_text_offset_changed(40.0, 1, region38a, 0)
-	_check(Geo.vec2((region38a["images"][0] as Dictionary).get("offset", [0.0, 0.0])) == Vector2(30.0, 0.0)
-		and Geo.vec2((region38a["texts"][0] as Dictionary).get("offset", [0.0, 0.0])) == Vector2(0.0, 40.0),
-		"文本/图片自定义位置写入")
-	var ti_v38: Control = (editor._bottom_regions_box.get_child(0).get_child(0)
-		as ScrollContainer).get_child(0)
-	var tr38i: TextureRect = ti_v38.get_child(0) as TextureRect
-	var lbl38i: Label = ti_v38.get_child(1) as Label
-	_check(tr38i != null and lbl38i != null, "图文区域自由布局渲染")
-	_check(absf(tr38i.custom_minimum_size.x - 72.0) < 0.01 and tr38i.position == Vector2(30.0, 0.0),
-		"图片缩放与自定义位置显示生效")
+	# 行号：文本与图片同设第 1 行（同行横排），改回不同行则分行
+	editor._on_bottom_img_row_changed(1, region38a, 0)
+	editor._on_bottom_text_row_changed(1, region38a, 0)
+	_check(int((region38a["texts"][0] as Dictionary).get("row", -1)) == 1
+		and int((region38a["images"][0] as Dictionary).get("row", -1)) == 1,
+		"文本/图片行号写入")
+	var ti_v38: VBoxContainer = (editor._bottom_regions_box.get_child(0).get_child(0)
+		as ScrollContainer).get_child(0) as VBoxContainer
+	_check(ti_v38.get_child_count() == 1 and ti_v38.get_child(0) is HBoxContainer,
+		"同行元素合并为一个横排行")
+	var row38h: HBoxContainer = ti_v38.get_child(0) as HBoxContainer
+	var lbl38i: Label = row38h.get_child(0) as Label
+	var tr38i: TextureRect = row38h.get_child(1) as TextureRect
+	_check(tr38i != null and lbl38i != null, "图文区域行模型渲染（行内先文本后图片）")
+	_check(absf(tr38i.custom_minimum_size.x - 72.0) < 0.01,
+		"图片缩放显示生效（48*1.5=72）")
 	_check(lbl38i.get_theme_font_size("font_size") == 24
-		and lbl38i.get_theme_color("font_color") == Color("ff8000")
-		and lbl38i.position == Vector2(0.0, 40.0),
-		"文字大小/颜色/自定义位置显示生效")
+		and lbl38i.get_theme_color("font_color") == Color("ff8000"),
+		"文字大小/颜色显示生效")
+	editor._on_bottom_text_row_changed(2, region38a, 0)  # 文本改到第 2 行 → 分两行
+	_check(editor._bottom_regions_box.get_child(0).get_child(0).get_child(0).get_child_count() == 2,
+		"不同行号分行纵向排列")
 	# 组件：A 主图标 ×2（其一命名"补给站"）、B 主图标 ×1、无图标 ×1
 	var imgA := Image.create(6, 6, false, Image.FORMAT_RGBA8)
 	imgA.fill(Color(1.0, 0.0, 0.0))

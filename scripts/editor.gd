@@ -662,7 +662,7 @@ func _on_icon_lib_pick(index: int) -> void:
 				return
 			_begin_mutation("添加区域图片")
 			(region_r["images"] as Array).append({"path": rel, "scale": 1.0,
-				"offset": [0.0, _bottom_next_y(region_r)]})
+				"row": _bottom_next_row(region_r)})
 			_commit_mutation()
 			_after_mutation()
 		"legend_item":
@@ -4259,7 +4259,7 @@ func _on_file_selected(path: String) -> void:
 				return
 			_begin_mutation("添加区域图片")
 			(region9["images"] as Array).append({"path": rel9, "scale": 1.0,
-				"offset": [0.0, _bottom_next_y(region9)]})
+				"row": _bottom_next_row(region9)})
 			_commit_mutation()
 			Store.upsert_icon_library(project_data, rel9)
 			_after_mutation()
@@ -4674,48 +4674,77 @@ func _bottom_image_scale(img) -> float:
 
 
 func _make_text_image_region_content(region: Dictionary) -> Control:
-	# 自由布局：每个文本/图片按各自 offset 定位（检查器可调 x/y）
-	var v := Control.new()
-	var has_any := false
-	for img in region.get("images", []):
-		has_any = true
-		var tr := TextureRect.new()
-		tr.texture = Store.load_texture_from_project(project_id, _bottom_image_path(img))
-		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		var sc := maxf(_bottom_image_scale(img), 0.05)
-		tr.custom_minimum_size = Vector2(48.0, 48.0) * sc
-		tr.size = Vector2(48.0, 48.0) * sc
-		tr.position = Geo.vec2(img.get("offset", [0.0, 0.0]))
-		v.add_child(tr)
-	for t: Dictionary in region.get("texts", []):
-		has_any = true
-		var lbl := Label.new()
-		lbl.text = String(t.get("content", ""))
-		lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		lbl.custom_minimum_size = Vector2(0, float(t.get("font_size", 16)) * 1.4)
-		lbl.add_theme_font_size_override("font_size", int(t.get("font_size", 16)))
-		lbl.add_theme_color_override("font_color", Color(String(t.get("color", "#ffffff"))))
-		lbl.position = Geo.vec2(t.get("offset", [0.0, 0.0]))
-		v.add_child(lbl)
-	if not has_any:
+	# 行模型：每个文本/图片指定"第几行"，同行元素横排，按行号纵向排列
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 6)
+	var texts: Array = region.get("texts", [])
+	var images: Array = region.get("images", [])
+	var row_texts := {}
+	var row_imgs := {}
+	for t: Dictionary in texts:
+		var r := _bottom_row_of(t)
+		if not row_texts.has(r):
+			row_texts[r] = []
+		(row_texts[r] as Array).append(t)
+	for img in images:
+		var r2 := _bottom_row_of(img)
+		if not row_imgs.has(r2):
+			row_imgs[r2] = []
+		(row_imgs[r2] as Array).append(img)
+	var row_ids := {}
+	for r: int in row_texts:
+		row_ids[r] = true
+	for r: int in row_imgs:
+		row_ids[r] = true
+	var sorted_rows: Array = row_ids.keys()
+	sorted_rows.sort()
+	for r: int in sorted_rows:
+		var h := HBoxContainer.new()
+		h.add_theme_constant_override("separation", 8)
+		for t: Dictionary in row_texts.get(r, []):
+			var lbl := Label.new()
+			lbl.text = String(t.get("content", ""))
+			lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			# HBox 中 autowrap Label 的 min 宽会退化成单字（撑爆布局），
+			# 给最小宽度 + 平分剩余宽度
+			lbl.custom_minimum_size = Vector2(120.0, float(t.get("font_size", 16)) * 1.4)
+			lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			lbl.add_theme_font_size_override("font_size", int(t.get("font_size", 16)))
+			lbl.add_theme_color_override("font_color", Color(String(t.get("color", "#ffffff"))))
+			h.add_child(lbl)
+		for img in row_imgs.get(r, []):
+			var tr := TextureRect.new()
+			tr.texture = Store.load_texture_from_project(project_id, _bottom_image_path(img))
+			tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			tr.custom_minimum_size = Vector2(48.0, 48.0) * maxf(_bottom_image_scale(img), 0.05)
+			h.add_child(tr)
+		v.add_child(h)
+	if texts.is_empty() and images.is_empty():
 		var hint := Label.new()
-		hint.text = "（空图文区域：选中后右侧添加，可自定义每项位置）"
+		hint.text = "（空图文区域：选中后右侧添加，可指定每项所在行）"
 		hint.modulate = Color(1, 1, 1, 0.4)
 		v.add_child(hint)
 	return v
 
 
-## 新增文本/图片的默认位置：排在已有内容的底部（粗略堆叠，可再调）
-func _bottom_next_y(region: Dictionary) -> float:
-	var y := 0.0
+## 元素所在行号：优先 row 字段；旧 offset 数据按每 40px 纵向 ≈ 一行迁移
+func _bottom_row_of(item) -> int:
+	if item is Dictionary and item.has("row"):
+		return int(item["row"])
+	if item is Dictionary:
+		return int(round(Geo.vec2(item.get("offset", [0.0, 0.0])).y / 40.0))
+	return 0
+
+
+## 新增元素的默认行号：最后一行的下一行
+func _bottom_next_row(region: Dictionary) -> int:
+	var r := 0
 	for t: Dictionary in region.get("texts", []):
-		var off := Geo.vec2(t.get("offset", [0.0, 0.0]))
-		y = maxf(y, off.y + float(t.get("font_size", 16)) * 1.6)
+		r = maxi(r, _bottom_row_of(t) + 1)
 	for img in region.get("images", []):
-		var off2 := Geo.vec2(img.get("offset", [0.0, 0.0]))
-		y = maxf(y, off2.y + 48.0 * maxf(_bottom_image_scale(img), 0.05))
-	return y
+		r = maxi(r, _bottom_row_of(img) + 1)
+	return r
 
 
 ## 图例区域的拥有地图（source_map_id 指向其他地图时显示其图例）
@@ -4974,17 +5003,16 @@ func _build_text_image_region_inspector(region: Dictionary) -> void:
 		edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		edit.text_submitted.connect(_on_bottom_text_submitted.bind(region, i))
 		row.add_child(edit)
-		for axis in 2:
-			var pos_spin := SpinBox.new()
-			pos_spin.min_value = -4096.0
-			pos_spin.max_value = 4096.0
-			pos_spin.step = 1.0
-			pos_spin.value = Geo.vec2((texts[i] as Dictionary).get("offset", [0.0, 0.0]))[axis]
-			pos_spin.custom_minimum_size = Vector2(52, 0)
-			pos_spin.suffix = "X" if axis == 0 else "Y"
-			pos_spin.tooltip_text = "位置 %s" % ("横" if axis == 0 else "纵")
-			pos_spin.value_changed.connect(_on_bottom_text_offset_changed.bind(axis, region, i))
-			row.add_child(pos_spin)
+		var row_spin := SpinBox.new()
+		row_spin.min_value = 0.0
+		row_spin.max_value = 200.0
+		row_spin.step = 1.0
+		row_spin.value = float(_bottom_row_of(texts[i]))
+		row_spin.custom_minimum_size = Vector2(52, 0)
+		row_spin.suffix = "行"
+		row_spin.tooltip_text = "所在行（同行元素横排，按行号从上到下排列）"
+		row_spin.value_changed.connect(_on_bottom_text_row_changed.bind(region, i))
+		row.add_child(row_spin)
 		var size_spin := SpinBox.new()
 		size_spin.min_value = 8.0
 		size_spin.max_value = 72.0
@@ -5017,17 +5045,16 @@ func _build_text_image_region_inspector(region: Dictionary) -> void:
 		name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		name_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		row2.add_child(name_lbl)
-		for axis in 2:
-			var pos_spin2 := SpinBox.new()
-			pos_spin2.min_value = -4096.0
-			pos_spin2.max_value = 4096.0
-			pos_spin2.step = 1.0
-			pos_spin2.value = Geo.vec2((images[i] as Dictionary).get("offset", [0.0, 0.0]))[axis]
-			pos_spin2.custom_minimum_size = Vector2(52, 0)
-			pos_spin2.suffix = "X" if axis == 0 else "Y"
-			pos_spin2.tooltip_text = "位置 %s" % ("横" if axis == 0 else "纵")
-			pos_spin2.value_changed.connect(_on_bottom_img_offset_changed.bind(axis, region, i))
-			row2.add_child(pos_spin2)
+		var row_spin2 := SpinBox.new()
+		row_spin2.min_value = 0.0
+		row_spin2.max_value = 200.0
+		row_spin2.step = 1.0
+		row_spin2.value = float(_bottom_row_of(images[i]))
+		row_spin2.custom_minimum_size = Vector2(52, 0)
+		row_spin2.suffix = "行"
+		row_spin2.tooltip_text = "所在行（同行元素横排，按行号从上到下排列）"
+		row_spin2.value_changed.connect(_on_bottom_img_row_changed.bind(region, i))
+		row2.add_child(row_spin2)
 		var sc_spin := SpinBox.new()
 		sc_spin.min_value = 0.1
 		sc_spin.max_value = 4.0
@@ -5130,7 +5157,7 @@ func _on_bottom_text_submitted(new_text: String, region: Dictionary, index: int)
 func _on_bottom_add_text(region: Dictionary) -> void:
 	_begin_mutation("区域添加文本")
 	var t := Store.new_bottom_text("新文本")
-	t["offset"] = [0.0, _bottom_next_y(region)]
+	t["row"] = _bottom_next_row(region)
 	(region["texts"] as Array).append(t)
 	_commit_mutation()
 	_after_mutation()
@@ -5156,25 +5183,21 @@ func _on_bottom_del_image(region: Dictionary, index: int) -> void:
 	_after_mutation()
 
 
-func _on_bottom_text_offset_changed(value: float, axis: int, region: Dictionary, index: int) -> void:
+func _on_bottom_text_row_changed(value: float, region: Dictionary, index: int) -> void:
 	var texts: Array = region.get("texts", [])
 	if index < 0 or index >= texts.size():
 		return
-	var off := Geo.vec2((texts[index] as Dictionary).get("offset", [0.0, 0.0]))
-	off[axis] = value
-	(texts[index] as Dictionary)["offset"] = [off.x, off.y]
+	(texts[index] as Dictionary)["row"] = int(value)
 	_rebuild_bottom_panel()
 
 
-func _on_bottom_img_offset_changed(value: float, axis: int, region: Dictionary, index: int) -> void:
+func _on_bottom_img_row_changed(value: float, region: Dictionary, index: int) -> void:
 	var images: Array = region.get("images", [])
 	if index < 0 or index >= images.size():
 		return
 	var img = images[index]
-	var off := Geo.vec2(img.get("offset", [0.0, 0.0]) if img is Dictionary else [0.0, 0.0])
-	off[axis] = value
 	images[index] = {"path": _bottom_image_path(img), "scale": _bottom_image_scale(img),
-		"offset": [off.x, off.y]}
+		"row": int(value)}
 	_rebuild_bottom_panel()
 
 
