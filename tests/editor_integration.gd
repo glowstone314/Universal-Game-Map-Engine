@@ -1206,9 +1206,7 @@ func _run() -> void:
 	editor._file_purpose = "region_img_add"
 	editor._on_file_selected(src38)
 	_check((region38a["images"] as Array).size() == 1, "区域图片添加（文件导入）")
-	# 图文编辑：位置切换 + 文字大小/颜色 + 图片缩放（显示层同步生效）
-	editor._on_bottom_image_pos_selected(1, region38a)
-	_check(String(region38a.get("image_pos", "")) == "bottom", "图文位置可切换（图片在下方）")
+	# 图文编辑：每项自定义位置 + 文字大小/颜色 + 图片缩放（显示层同步生效）
 	editor._on_bottom_text_size_changed(24.0, region38a, 0)
 	editor._on_bottom_text_color_changed(Color(1.0, 0.5, 0.0), region38a, 0)
 	_check(int((region38a["texts"][0] as Dictionary).get("font_size", 0)) == 24
@@ -1217,19 +1215,22 @@ func _run() -> void:
 	editor._on_bottom_img_scale_changed(1.5, region38a, 0)
 	_check(absf(float((region38a["images"][0] as Dictionary).get("scale", 0.0)) - 1.5) < 0.01,
 		"图片缩放写入（旧字符串数据迁移为字典）")
-	var ti_v38: VBoxContainer = (editor._bottom_regions_box.get_child(0).get_child(0)
-		as ScrollContainer).get_child(0) as VBoxContainer
-	_check(ti_v38.get_child(0) is Label and ti_v38.get_child(1) is HBoxContainer,
-		"图片行显示在文本下方")
-	var lbl38i: Label = ti_v38.get_child(0)
+	editor._on_bottom_img_offset_changed(30.0, 0, region38a, 0)
+	editor._on_bottom_text_offset_changed(40.0, 1, region38a, 0)
+	_check(Geo.vec2((region38a["images"][0] as Dictionary).get("offset", [0.0, 0.0])) == Vector2(30.0, 0.0)
+		and Geo.vec2((region38a["texts"][0] as Dictionary).get("offset", [0.0, 0.0])) == Vector2(0.0, 40.0),
+		"文本/图片自定义位置写入")
+	var ti_v38: Control = (editor._bottom_regions_box.get_child(0).get_child(0)
+		as ScrollContainer).get_child(0)
+	var tr38i: TextureRect = ti_v38.get_child(0) as TextureRect
+	var lbl38i: Label = ti_v38.get_child(1) as Label
+	_check(tr38i != null and lbl38i != null, "图文区域自由布局渲染")
+	_check(absf(tr38i.custom_minimum_size.x - 72.0) < 0.01 and tr38i.position == Vector2(30.0, 0.0),
+		"图片缩放与自定义位置显示生效")
 	_check(lbl38i.get_theme_font_size("font_size") == 24
-		and lbl38i.get_theme_color("font_color") == Color("ff8000"),
-		"文字大小与颜色显示生效（fs=%d color=%s）" % [
-			lbl38i.get_theme_font_size("font_size"),
-			lbl38i.get_theme_color("font_color")])
-	var tr38i: TextureRect = (ti_v38.get_child(1) as HBoxContainer).get_child(0) as TextureRect
-	_check(absf(tr38i.custom_minimum_size.x - 72.0) < 0.01, "图片缩放显示生效（48*1.5=72）")
-	editor._on_bottom_image_pos_selected(0, region38a)  # 还原图片在上方
+		and lbl38i.get_theme_color("font_color") == Color("ff8000")
+		and lbl38i.position == Vector2(0.0, 40.0),
+		"文字大小/颜色/自定义位置显示生效")
 	# 组件：A 主图标 ×2（其一命名"补给站"）、B 主图标 ×1、无图标 ×1
 	var imgA := Image.create(6, 6, false, Image.FORMAT_RGBA8)
 	imgA.fill(Color(1.0, 0.0, 0.0))
