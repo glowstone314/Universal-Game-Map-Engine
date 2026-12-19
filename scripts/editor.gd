@@ -231,6 +231,8 @@ func _exit_tree() -> void:
 func _process(delta: float) -> void:
 	# 坐标读数每帧轮询，不依赖鼠标事件路由（UI 上方也能持续刷新）
 	_update_coord_readout(get_global_mouse_position())
+	# 相机滚轮屏蔽：鼠标悬停在面板上时，滚轮不再缩放视角
+	camera.ui_hover_active = _mouse_over_ui()
 	# 兜底：拖拽中鼠标在 UI 上松开，release 事件被 Control 消费时在这里收尾
 	if ( _dragging_comp or _drag_region ) and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		_comp_drag_end()
@@ -3107,9 +3109,27 @@ func _goto_jump_target(jump: Dictionary) -> void:
 
 
 func _fly_camera_to(world_pos: Vector2) -> void:
+	camera._finish_zoom_anim()  # 停掉缩放锚点动画，避免与飞行互相拉扯
+	var target := world_pos + _visible_center_offset_world()
 	var tw := create_tween()
-	tw.tween_property(camera, "global_position", world_pos, 0.6) \
+	tw.tween_property(camera, "global_position", target, 0.6) \
 		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+
+
+## 面板遮挡补偿：返回"视口中心 → 未被面板遮挡区域中心"的偏移（世界坐标，
+## 含 zoom 与视图旋转）。跳转目标会被放在该可见区域的中心，而不是被
+## 左右面板/底部面板压住的屏幕中心。
+func _visible_center_offset_world() -> Vector2:
+	var vp := get_viewport().get_visible_rect().size
+	var x0 := 0.0 if _left_collapsed else _left_panel_width_eff()
+	var x1 := vp.x if _right_collapsed else vp.x - _right_panel_width_eff()
+	var y0 := 56.0  # 顶栏下缘
+	var y1 := vp.y - 32.0 - (0.0 if _bottom_collapsed else _bottom_h)
+	if x1 - x0 <= 1.0 or y1 - y0 <= 1.0:
+		return Vector2.ZERO  # 可见区退化（面板几乎占满），不补偿
+	var rect_center := Vector2((x0 + x1) * 0.5, (y0 + y1) * 0.5)
+	var d_screen := vp * 0.5 - rect_center
+	return (d_screen / camera.zoom).rotated(camera.rotation)
 
 
 func _find_dim_by_id(dim_id: String) -> Dictionary:
@@ -3824,7 +3844,7 @@ func _icon_row(items: Array, index: int, for_tip := false) -> Control:
 	row.add_child(path_label)
 	if not for_tip:
 		var scale_spin := SpinBox.new()
-		scale_spin.min_value = 0.05
+		scale_spin.min_value = 0.0  # 0 = 隐藏图标（sprite.scale 为零不渲染）
 		scale_spin.max_value = 8.0
 		scale_spin.step = 0.05
 		scale_spin.value = float(item.get("scale", 1.0))

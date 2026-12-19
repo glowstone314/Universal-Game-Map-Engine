@@ -241,7 +241,8 @@ func _run() -> void:
 	_check(editor.current_map_id == dim2_map_id, "跳转后当前地图为目标地图")
 	_check(String(editor._current_dim_data()["id"]) == dim2_id, "跳转后当前维度为目标维度")
 	var target_node: MapNode = editor._current_map_node()
-	var expect_world: Vector2 = target_node.to_global(Vector2(300.0, 500.0))
+	var expect_world: Vector2 = target_node.to_global(Vector2(300.0, 500.0)) \
+		+ editor._visible_center_offset_world()  # 跳转目标落在未被面板遮挡区域的中心
 	_check(editor.camera.global_position.distance_to(expect_world) < 5.0,
 		"相机已飞抵目标位置 %s（期望 %s）" % [editor.camera.global_position, expect_world])
 	# 删除目标地图 → 指向它的跳转被清空
@@ -1316,7 +1317,8 @@ func _run() -> void:
 		"悬浮注释图标参与图例搜索")
 	# 点击条目 → 飞行到组件
 	var map_node38: MapNode = editor._current_map_node()
-	var expect38: Vector2 = map_node38.to_global(Geo.vec2(_comp_pos(editor, dim38_id, compA1_id)))
+	var expect38: Vector2 = map_node38.to_global(Geo.vec2(_comp_pos(editor, dim38_id, compA1_id))) \
+		+ editor._visible_center_offset_world()  # 落点在未被面板遮挡区域的中心
 	editor._goto_legend_component(dim38_id, compA1_id)
 	await get_tree().create_timer(0.9).timeout
 	_check(editor.camera.global_position.distance_to(expect38) < 5.0,
@@ -1516,6 +1518,57 @@ func _run() -> void:
 	Store.set_editor_setting("bottom_panel_h", 190.0)
 	editor._layout_bottom_panel()
 	await get_tree().process_frame
+
+	# 39d. 跳转面板遮挡补偿 + 滚轮屏蔽 + 图标 scale 0
+	# 面板遮挡补偿：左面板 400/下面板 190 展开、右侧收起时，
+	# 可见区 (400,56)-(1920,1698) 中心 (1160,877)，偏移 = 屏幕中心 - 该中心
+	editor._panel_left_width = 400.0
+	editor._left_panel.offset_right = 400.0
+	editor._right_collapsed = true
+	editor._left_collapsed = false
+	editor._bottom_collapsed = false
+	editor._layout_panel_handles()
+	editor._layout_bottom_panel()
+	var off39d: Vector2 = editor._visible_center_offset_world()
+	_check(off39d.distance_to(Vector2(-200.0, 83.0)) < 1.0,
+		"跳转补偿偏移=屏幕中心-可见区中心（%s）" % off39d)
+	# 全收起：可见区 = 视口，偏移为 0
+	editor._left_collapsed = true
+	editor._bottom_collapsed = true
+	editor._layout_panel_handles()
+	editor._layout_bottom_panel()
+	# 全收起时仅顶栏(56)+状态栏(32)占位：可见区中心偏移 = (0, 960-((56+1888)/2)) = (0,-12)
+	_check(editor._visible_center_offset_world() == Vector2(0.0, -12.0),
+		"面板全收起时仅剩顶栏/状态栏补偿（%s）" % editor._visible_center_offset_world())
+	editor._left_collapsed = false
+	editor._bottom_collapsed = false
+	editor._right_collapsed = false
+	editor._layout_panel_handles()
+	editor._layout_bottom_panel()
+	# 滚轮屏蔽：ui_hover_active 时直调滚轮事件不改变缩放目标
+	var z39d: Vector2 = editor.camera._target_zoom
+	var wheel39d := InputEventMouseButton.new()
+	wheel39d.button_index = MOUSE_BUTTON_WHEEL_UP
+	wheel39d.pressed = true
+	editor.camera.ui_hover_active = true
+	editor.camera._unhandled_input(wheel39d)
+	_check(editor.camera._target_zoom == z39d, "鼠标在面板上时滚轮不缩放")
+	editor.camera.ui_hover_active = false
+	editor.camera._unhandled_input(wheel39d)
+	_check(editor.camera._target_zoom != z39d, "鼠标不在面板上时滚轮正常缩放")
+	# 图标缩放 0：sprite 缩放为 0（不渲染）
+	var icon_img39 := Image.create(16, 16, false, Image.FORMAT_RGBA8)
+	icon_img39.fill(Color(1, 0, 0))
+	var icon_src39 := ProjectSettings.globalize_path("user://probe_scale0.png")
+	icon_img39.save_png(icon_src39)
+	var icon_rel39: String = Store.import_image(pid, icon_src39)
+	var cn39 := ComponentNode.new()
+	cn39.project_id = pid
+	cn39.comp_data = {"icons": [{"path": icon_rel39, "size": 32.0, "scale": 0.0}], "texts": []}
+	var sp39: Sprite2D = cn39._make_icon(cn39.comp_data["icons"][0])
+	# Godot 会把 Node2D scale=0 钳制为 1e-05（防退化矩阵），渲染上等效不可见
+	_check(sp39.scale.x < 0.001, "图标缩放允许设为 0（sprite 缩放≈0 不渲染，%s）" % sp39.scale)
+	cn39.free()
 
 	# 清理
 	store.delete_project(pid)

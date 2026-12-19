@@ -11,6 +11,9 @@ const ROTATE_SPEED := 0.005  # 弧度/像素
 var _panning := false
 var _rotating := false
 var _raw_rotation := 0.0  # 未吸附的累计旋转角（Shift 松开后从它继续）
+## 鼠标悬停在编辑器面板上时由 editor 每帧同步；true 时滚轮不缩放视角
+## （面板自身若有滚动区由它消费滚轮，面板空白处也不应带动视图）
+var ui_hover_active := false
 
 # 缩放过渡动画：滚轮只改目标值，_process 逐帧插值并保持锚点世界坐标不动
 var _target_zoom := Vector2.ONE
@@ -64,6 +67,9 @@ func set_left_pan(active: bool) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
+		if ui_hover_active and (mb.button_index == MOUSE_BUTTON_WHEEL_UP \
+				or mb.button_index == MOUSE_BUTTON_WHEEL_DOWN):
+			return  # 鼠标在面板上：屏蔽滚轮视角缩放
 		if mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_UP:
 			_zoom_at(ZOOM_STEP, get_viewport().get_mouse_position())
 		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
