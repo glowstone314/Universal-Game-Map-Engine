@@ -5003,16 +5003,18 @@ func _build_text_image_region_inspector(region: Dictionary) -> void:
 		edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		edit.text_submitted.connect(_on_bottom_text_submitted.bind(region, i))
 		row.add_child(edit)
-		var row_spin := SpinBox.new()
-		row_spin.min_value = 0.0
-		row_spin.max_value = 200.0
-		row_spin.step = 1.0
-		row_spin.value = float(_bottom_row_of(texts[i]))
-		row_spin.custom_minimum_size = Vector2(52, 0)
-		row_spin.suffix = "行"
-		row_spin.tooltip_text = "所在行（同行元素横排，按行号从上到下排列）"
-		row_spin.value_changed.connect(_on_bottom_text_row_changed.bind(region, i))
-		row.add_child(row_spin)
+		var up_btn := Button.new()
+		up_btn.text = "↑"
+		up_btn.custom_minimum_size = Vector2(24, 0)
+		up_btn.tooltip_text = "上移一行"
+		up_btn.pressed.connect(_on_bottom_text_row_move.bind(region, i, -1))
+		row.add_child(up_btn)
+		var down_btn := Button.new()
+		down_btn.text = "↓"
+		down_btn.custom_minimum_size = Vector2(24, 0)
+		down_btn.tooltip_text = "下移一行"
+		down_btn.pressed.connect(_on_bottom_text_row_move.bind(region, i, 1))
+		row.add_child(down_btn)
 		var size_spin := SpinBox.new()
 		size_spin.min_value = 8.0
 		size_spin.max_value = 72.0
@@ -5045,16 +5047,18 @@ func _build_text_image_region_inspector(region: Dictionary) -> void:
 		name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		name_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		row2.add_child(name_lbl)
-		var row_spin2 := SpinBox.new()
-		row_spin2.min_value = 0.0
-		row_spin2.max_value = 200.0
-		row_spin2.step = 1.0
-		row_spin2.value = float(_bottom_row_of(images[i]))
-		row_spin2.custom_minimum_size = Vector2(52, 0)
-		row_spin2.suffix = "行"
-		row_spin2.tooltip_text = "所在行（同行元素横排，按行号从上到下排列）"
-		row_spin2.value_changed.connect(_on_bottom_img_row_changed.bind(region, i))
-		row2.add_child(row_spin2)
+		var up_btn2 := Button.new()
+		up_btn2.text = "↑"
+		up_btn2.custom_minimum_size = Vector2(24, 0)
+		up_btn2.tooltip_text = "上移一行"
+		up_btn2.pressed.connect(_on_bottom_img_row_move.bind(region, i, -1))
+		row2.add_child(up_btn2)
+		var down_btn2 := Button.new()
+		down_btn2.text = "↓"
+		down_btn2.custom_minimum_size = Vector2(24, 0)
+		down_btn2.tooltip_text = "下移一行"
+		down_btn2.pressed.connect(_on_bottom_img_row_move.bind(region, i, 1))
+		row2.add_child(down_btn2)
 		var sc_spin := SpinBox.new()
 		sc_spin.min_value = 0.1
 		sc_spin.max_value = 4.0
@@ -5183,21 +5187,27 @@ func _on_bottom_del_image(region: Dictionary, index: int) -> void:
 	_after_mutation()
 
 
-func _on_bottom_text_row_changed(value: float, region: Dictionary, index: int) -> void:
+func _on_bottom_text_row_move(region: Dictionary, index: int, dir: int) -> void:
 	var texts: Array = region.get("texts", [])
 	if index < 0 or index >= texts.size():
 		return
-	(texts[index] as Dictionary)["row"] = int(value)
+	var row := _bottom_row_of(texts[index])
+	if row + dir < 0:
+		return  # 已在第 0 行
+	(texts[index] as Dictionary)["row"] = row + dir
 	_rebuild_bottom_panel()
 
 
-func _on_bottom_img_row_changed(value: float, region: Dictionary, index: int) -> void:
+func _on_bottom_img_row_move(region: Dictionary, index: int, dir: int) -> void:
 	var images: Array = region.get("images", [])
 	if index < 0 or index >= images.size():
 		return
 	var img = images[index]
+	var row := _bottom_row_of(img)
+	if row + dir < 0:
+		return
 	images[index] = {"path": _bottom_image_path(img), "scale": _bottom_image_scale(img),
-		"row": int(value)}
+		"row": row + dir}
 	_rebuild_bottom_panel()
 
 

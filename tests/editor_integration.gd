@@ -1215,12 +1215,12 @@ func _run() -> void:
 	editor._on_bottom_img_scale_changed(1.5, region38a, 0)
 	_check(absf(float((region38a["images"][0] as Dictionary).get("scale", 0.0)) - 1.5) < 0.01,
 		"图片缩放写入（旧字符串数据迁移为字典）")
-	# 行号：文本与图片同设第 1 行（同行横排），改回不同行则分行
-	editor._on_bottom_img_row_changed(1, region38a, 0)
-	editor._on_bottom_text_row_changed(1, region38a, 0)
+	# ↑↓ 按钮移动行:文本与图片各下移一行到第 1 行(同行横排),再下移文本分行
+	editor._on_bottom_img_row_move(region38a, 0, 1)
+	editor._on_bottom_text_row_move(region38a, 0, 1)
 	_check(int((region38a["texts"][0] as Dictionary).get("row", -1)) == 1
 		and int((region38a["images"][0] as Dictionary).get("row", -1)) == 1,
-		"文本/图片行号写入")
+		"↑↓ 按钮移动行号写入")
 	var ti_v38: VBoxContainer = (editor._bottom_regions_box.get_child(0).get_child(0)
 		as ScrollContainer).get_child(0) as VBoxContainer
 	_check(ti_v38.get_child_count() == 1 and ti_v38.get_child(0) is HBoxContainer,
@@ -1234,9 +1234,14 @@ func _run() -> void:
 	_check(lbl38i.get_theme_font_size("font_size") == 24
 		and lbl38i.get_theme_color("font_color") == Color("ff8000"),
 		"文字大小/颜色显示生效")
-	editor._on_bottom_text_row_changed(2, region38a, 0)  # 文本改到第 2 行 → 分两行
+	editor._on_bottom_text_row_move(region38a, 0, 1)  # 文本再下移一行 → 分两行
 	_check(editor._bottom_regions_box.get_child(0).get_child(0).get_child(0).get_child_count() == 2,
 		"不同行号分行纵向排列")
+	# 第 0 行边界:上移无效
+	editor._on_bottom_img_row_move(region38a, 0, -1)  # 图片 1→0
+	editor._on_bottom_img_row_move(region38a, 0, -1)  # 图片已在 0 行,不再移动
+	_check(int((region38a["images"][0] as Dictionary).get("row", -1)) == 0,
+		"第 0 行上移有边界保护")
 	# 组件：A 主图标 ×2（其一命名"补给站"）、B 主图标 ×1、无图标 ×1
 	var imgA := Image.create(6, 6, false, Image.FORMAT_RGBA8)
 	imgA.fill(Color(1.0, 0.0, 0.0))
