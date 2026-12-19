@@ -194,10 +194,29 @@ func _run() -> void:
 	_check(editor.current_map_id != map1_id and editor.current_map_id != "", "新建地图自动聚焦")
 	_check(editor._current_map_node().z_index == editor.FOCUSED_Z, "聚焦地图 z_index 置顶")
 	var map2_id: String = editor.current_map_id
+	# 新地图与现有地图同位置(不再自动右移);两图重叠时点击命中视觉最上层
+	_check(Vector2(editor._current_map_node().position) == Vector2.ZERO,
+		"新增地图不再自动偏移 x（叠放于原点）")
 	editor._rename_kind = "map"
 	editor._rename_input.text = "暗影森林"
 	editor._on_rename_confirmed()
 	_check(String(editor._current_map_data()["name"]) == "暗影森林", "地图重命名生效")
+	# 地图点击命中:重叠时视觉最上层优先(聚焦地图 z 置顶 → 点重叠区切回聚焦图)
+	var map2_node: MapNode = editor._current_map_node()
+	editor._focus_map(map1_id)
+	# 两图都在原点(内容包围盒重叠),点击其中心 → 命中视觉最上层(聚焦的 map1 z 高)
+	# 探测点取 map1 底图中心（两图内容包围盒的重叠区）
+	var map1_node: MapNode = null
+	for n2: MapNode in editor.map_nodes:
+		if n2.map_id() == map1_id:
+			map1_node = n2
+			break
+	var probe_pt: Vector2 = map1_node.content_center_world()
+	var hit_map: MapNode = editor._pick_map_at(probe_pt)
+	_check(hit_map != null and hit_map.map_id() == map1_id,
+		"重叠地图点击命中视觉最上层（当前聚焦图, hit=%s）" % (hit_map.map_id() if hit_map != null else "null"))
+	# 清理:切回地图 2,后续用例（组件放置/标定）仍作用于地图 2
+	editor._focus_map(map2_id)
 	# 地图变换实时应用
 	editor._map_pos_x.set_value_no_signal(500.0)
 	editor._map_pos_y.set_value_no_signal(300.0)
@@ -428,7 +447,6 @@ func _run() -> void:
 	_check(absf(float(cs_o["origin"][0]) - 123.0) < 0.001 and absf(float(cs_o["origin"][1]) - 45.0) < 0.001,
 		"原点拖拽写入数据")
 	_check(absf(float(editor._coord_spins["origin_0"].value) - 123.0) < 0.001, "原点 SpinBox 同步更新")
-	# 标定点拖拽（走真实事件路径）：两点确定映射，原点位置不影响读数
 	editor._add_calibration_point(Vector2(200.0, 100.0), Vector2(2.0, 1.0))
 	editor._add_calibration_point(Vector2(400.0, 300.0), Vector2(4.0, 3.0))
 	editor._update_coord_readout(editor._current_map_node().to_global(Vector2(150.0, 250.0)))
@@ -1614,6 +1632,13 @@ func _run() -> void:
 	# Godot 会把 Node2D scale=0 钳制为 1e-05（防退化矩阵），渲染上等效不可见
 	_check(sp39.scale.x < 0.001, "图标缩放允许设为 0（sprite 缩放≈0 不渲染，%s）" % sp39.scale)
 	cn39.free()
+	# 加载纹理生成 mipmap(视角缩小时防摩尔纹)
+	var mm_img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
+	mm_img.fill(Color(0.2, 0.6, 0.9))
+	var mm_src := ProjectSettings.globalize_path("user://probe_mipmap.png")
+	mm_img.save_png(mm_src)
+	var mm_tex: Texture2D = Store.load_texture_from_project(pid, Store.import_image(pid, mm_src))
+	_check(mm_tex != null and mm_tex.get_image().has_mipmaps(), "加载纹理已生成 mipmap")
 
 	# 清理
 	store.delete_project(pid)

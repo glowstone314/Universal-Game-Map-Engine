@@ -9,7 +9,6 @@ const MAIN_MENU_SCENE := "res://scenes/main_menu.tscn"
 const SELECT_THRESHOLD := 24.0  # 屏幕像素基准，实际按相机缩放换算
 const BRUSH_WIDTH := 24.0
 const BRUSH_MIN_STEP := 4.0     # 画笔采点最小间距（地图本地像素）
-const MAP_SLOT_OFFSET := 2100.0 # 新建地图的摆放间隔
 const FOCUSED_Z := 10
 
 enum Tool { SELECT, PLACE, FILL_RECT, FILL_POLY, FILL_BRUSH, PICKER, CALIBRATE }
@@ -1500,8 +1499,8 @@ func _on_add_map() -> void:
 		return
 	_begin_mutation("新建地图")
 	var maps: Array = dim["maps"]
-	var map_data := Store.new_map_data("地图 %d" % (maps.size() + 1),
-		Vector2(MAP_SLOT_OFFSET * maps.size(), 0.0))
+	# 新地图与现有地图同位置（叠放），不再自动向右偏移；用变换拖开
+	var map_data := Store.new_map_data("地图 %d" % (maps.size() + 1), Vector2.ZERO)
 	maps.append(map_data)
 	_commit_mutation()
 	current_map_id = String(map_data["id"])
@@ -3007,11 +3006,32 @@ func _on_ref_delete_selected() -> void:
 
 ## 点在哪张地图的背景范围内（从后往前，后建的在上）
 func _pick_map_at(world_pos: Vector2) -> MapNode:
-	for i in range(map_nodes.size() - 1, -1, -1):
-		var n := map_nodes[i]
-		if Rect2(Vector2.ZERO, n.bg_size).has_point(n.to_local(world_pos)):
-			return n
-	return null
+	# 命中区域 = 地图内容包围盒（底图/占位 ∪ 参考图 ∪ 组件），而不是只有底图矩形；
+	# 多张地图重叠时返回**视觉最上层**（z_index 大者优先，同 z 取数组序靠后者），
+	# 与所见一致——此前按数组序遍历，聚焦地图 z 置顶后点重叠区会切到错误的地图
+	var best: MapNode = null
+	for n in map_nodes:
+		if not _map_content_rect(n).has_point(n.to_local(world_pos)):
+			continue
+		if best == null or n.z_index > best.z_index \
+				or (n.z_index == best.z_index and map_nodes.find(n) > map_nodes.find(best)):
+			best = n
+	return best
+
+
+## 地图内容包围盒（局部坐标）：底图/占位 ∪ 参考图 ∪ 组件
+func _map_content_rect(n: MapNode) -> Rect2:
+	var rect := Rect2(Vector2.ZERO, n.bg_size)
+	for c in n.ref_layer.get_children():
+		if c is Sprite2D and (c as Sprite2D).texture != null:
+			var spr := c as Sprite2D
+			var sz: Vector2 = spr.texture.get_size() * spr.scale
+			rect = rect.expand(spr.position)
+			rect = rect.expand(spr.position + sz)
+	for cn in n.component_nodes:
+		rect = rect.expand(cn.position)
+		rect = rect.expand(cn.position + Vector2(48.0, 48.0))
+	return rect
 
 
 func _arr_of_points(pts: PackedVector2Array) -> Array:

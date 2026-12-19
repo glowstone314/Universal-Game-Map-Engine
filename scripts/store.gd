@@ -376,6 +376,10 @@ func load_texture_from_project(project_id: String, rel_path: String) -> Texture2
 	var img := Image.load_from_file(abs)
 	if img == null:
 		return null
+	# 开启 mipmap：视角大幅缩小时避免摩尔纹/闪烁（显示层用 Linear with Mipmaps）
+	if img.is_compressed():
+		img.decompress()
+	img.generate_mipmaps()
 	var tex := ImageTexture.create_from_image(img)
 	_texture_cache[key] = tex
 	return tex
