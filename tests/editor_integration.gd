@@ -1382,6 +1382,11 @@ func _run() -> void:
 		and scroll38h.vertical_scroll_mode == ScrollContainer.SCROLL_MODE_AUTO,
 		"横向填充还原：HFlow + 纵向滚动条")
 
+	# 注:分隔条真实事件路径(press→motion 流、指针捕获)headless 下无法覆盖
+	# (DisplayServer dummy 无 gui 鼠标路由),以窗口模式 Input.parse_input_event
+	# 探针验证:连续 5 次 motion ratio 单调递增、panel min 宽实时同步、release 清态。
+	# headless 覆盖拖拽核心(直调 _bottom_apply_drag,见上方"总和守恒"用例)。
+
 	# 39. 面板布局：左右收起 + 底部宽度跟随 + 底部高度可调
 	# 左面板收起：面板隐藏、持久化、底部面板占全宽
 	editor._left_collapsed = false  # 基线（toggle 后应变 true）

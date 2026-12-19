@@ -4418,6 +4418,17 @@ func _bottom_region_by_id(region_id: String) -> Dictionary:
 	return {}
 
 
+func _bottom_regions_avail(region_count: int = -1) -> float:
+	# 区域行可用内容宽：与 _layout_bottom_panel 的边界公式一致（同一条边，
+	# 含收起侧不占宽）。稳定来源，禁止用 regions_box.size.x（正反馈加宽）
+	var n := region_count if region_count >= 0 else _bottom_regions_data().size()
+	var vp_w: float = get_viewport().get_visible_rect().size.x
+	var left_w := 0.0 if _left_collapsed else _left_panel_width_eff()
+	var right_w := 0.0 if _right_collapsed else _right_panel_width_eff()
+	var panel_w: float = maxf(vp_w - left_w - right_w, 200.0)
+	return maxf(panel_w - 40.0 - 6.0 * float(n - 1), 200.0)
+
+
 func _rebuild_bottom_panel() -> void:
 	if _bottom_panel == null:
 		return
@@ -4440,12 +4451,7 @@ func _rebuild_bottom_panel() -> void:
 	# avail 必须用稳定来源（与 _layout_bottom_panel 的边界公式完全一致，含收起侧
 	# 不占宽）。用 regions_box.size.x 会形成正反馈：区域 min 宽总和 = avail + 分隔
 	# 条/间距 > avail → 撑大面板 → 下次 rebuild 用更大的 size → 每次点击/重建加宽
-	var vp_w: float = get_viewport().get_visible_rect().size.x
-	# 与 _layout_bottom_panel 的边界公式完全一致（同一条边，含收起侧不占宽）
-	var left_w := 0.0 if _left_collapsed else _left_panel_width_eff()
-	var right_w := 0.0 if _right_collapsed else _right_panel_width_eff()
-	var panel_w: float = maxf(vp_w - left_w - right_w, 200.0)
-	var avail: float = maxf(panel_w - 40.0 - 6.0 * float(regions.size() - 1), 200.0)
+	var avail: float = _bottom_regions_avail(regions.size())
 	var total_ratio := 0.0
 	for r: Dictionary in regions:
 		total_ratio += maxf(float(r.get("ratio", 1.0)), BOTTOM_REGION_MIN_RATIO)
@@ -4485,6 +4491,7 @@ func _on_bottom_divider_input(event: InputEvent, index: int) -> void:
 		elif _bottom_drag_idx >= 0:
 			_bottom_drag_idx = -1
 			Store.save_project(project_id, project_data)  # 拖拽结束落盘（同面板宽度，实时调参不进历史）
+			_rebuild_bottom_panel()  # 拖拽中不重建（保指针捕获），松开校准一次
 	elif event is InputEventMouseMotion and _bottom_drag_idx >= 0:
 		# 鼠标拖出分隔条后松开，release 不会送达本控件 → _bottom_drag_idx 会卡住，
 		# 之后鼠标每次划过分隔条都会触发一次拖拽（表现为"经过就加宽"）。
@@ -4497,19 +4504,30 @@ func _on_bottom_divider_input(event: InputEvent, index: int) -> void:
 		_bottom_apply_drag(_bottom_drag_idx, gx - _bottom_drag_x)
 
 
-## 拖拽核心（独立成方法便于测试）：保持两区域 ratio 和不变，最小宽度钳制
+## 拖拽核心（独立成方法便于测试）：保持两区域 ratio 和不变，最小宽度钳制。
+## 拖拽中禁止 _rebuild_bottom_panel——重建会销毁正在捕获指针的分隔条，
+## 后续 motion 不再送达，拖一下就卡死（"区域无法调整宽度"的根因）。
+## 改为直接更新两侧 panel 的最小宽度做实时视觉反馈。
 func _bottom_apply_drag(index: int, dx: float) -> void:
 	var regions := _bottom_regions_data()
 	if index < 1 or index >= regions.size():
 		return
-	var box_w := maxf(_bottom_regions_box.size.x, 320.0)
+	var box_w := maxf(_bottom_regions_avail(), 320.0)
 	var pair_sum: float = _bottom_drag_pair.x + _bottom_drag_pair.y
 	var r_left: float = clampf(_bottom_drag_pair.x + dx / box_w, BOTTOM_REGION_MIN_RATIO, pair_sum - BOTTOM_REGION_MIN_RATIO)
 	var left: Dictionary = regions[index - 1]
 	var right: Dictionary = regions[index]
 	left["ratio"] = r_left
 	right["ratio"] = pair_sum - r_left
-	_rebuild_bottom_panel()
+	# 直接更新两侧 panel 宽度（children = [panel, divider, panel, ...]，panel_i = i*2）
+	var total := 0.0
+	for r: Dictionary in regions:
+		total += maxf(float(r.get("ratio", 1.0)), BOTTOM_REGION_MIN_RATIO)
+	var avail: float = _bottom_regions_avail()
+	var ci_l := _bottom_regions_box.get_child((index - 1) * 2) as Control
+	var ci_r := _bottom_regions_box.get_child(index * 2) as Control
+	ci_l.custom_minimum_size.x = avail * maxf(float(left.get("ratio", 1.0)), BOTTOM_REGION_MIN_RATIO) / total
+	ci_r.custom_minimum_size.x = avail * maxf(float(right.get("ratio", 1.0)), BOTTOM_REGION_MIN_RATIO) / total
 
 
 func _make_bottom_region_panel(region: Dictionary, width: float) -> PanelContainer:
