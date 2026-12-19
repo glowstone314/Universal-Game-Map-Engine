@@ -1289,6 +1289,16 @@ func _run() -> void:
 			iconed_btn38 = c
 			break
 	_check(iconed_btn38 != null, "组件列表条目显示主图标")
+	# 图例显示盒：宽高独立上限（非 1:1）——宽图标 2:1 显示 48x24，高图标 12x24
+	var wide_img := Image.create(64, 32, false, Image.FORMAT_RGBA8)
+	wide_img.fill(Color(1.0, 0.4, 0.2))
+	var wide_src := ProjectSettings.globalize_path("user://probe_wide_icon.png")
+	wide_img.save_png(wide_src)
+	editor._legend_icon_cache.clear()
+	var wide_tex: Texture2D = editor._legend_icon_texture(
+		Store.import_image(pid, wide_src))
+	_check(wide_tex.get_size() == editor.LEGEND_ICON_BOX,
+		"宽图标 fit 显示盒（%s → %s）" % [Vector2(64, 32), wide_tex.get_size()])
 	# 搜索范围扩展：副图标（icons 非首位项）与悬浮注释图标也参与匹配
 	var comp_data_b38: Dictionary = {}
 	var comp_data_x38: Dictionary = {}

@@ -65,6 +65,7 @@ var _legend_list_active := false  # 预览下图例点击后的组件列表（�
 var _legend_list_map_id := ""
 var _legend_list_icon := ""
 var _legend_drag := {}  # 编辑模式图例条目拖拽排序 {owner, index, start, moved, flow}
+var _legend_icon_cache := {}  # path -> ImageTexture（图例显示盒预缩放缓存）
 var _bottom_h := 190.0  # 底部面板高度（上缘拖拽条可调，120~500，持久化）
 var _left_collapsed := false  # 左右面板收起（把手展开，状态持久化）
 var _right_collapsed := false
@@ -4677,6 +4678,34 @@ func _legend_items_for(region: Dictionary) -> Array:
 	return (legend as Dictionary).get("items", [])
 
 
+## 图例显示盒：宽高独立上限（非 1:1），等比 fit——宽图标可显示到 48 宽，
+## 高图标压回 24 高（不再把条目行撑高），行高对所有宽高比稳定
+const LEGEND_ICON_BOX := Vector2(48.0, 24.0)
+
+## 图例条目图标纹理：原图等比缩放进显示盒（结果缓存，避免每次重建重采样）。
+## Button.icon 只有宽度上限（icon_max_width），无法限制高度——高图标会把
+## 行高撑到原图高度，宽图标被压进 24px 方框预算；这里预先缩放成盒内尺寸
+func _legend_icon_texture(path: String) -> Texture2D:
+	if path == "":
+		return null
+	if _legend_icon_cache.has(path):
+		return _legend_icon_cache[path]
+	var tex := Store.load_texture_from_project(project_id, path)
+	if tex == null:
+		return null
+	var ts := tex.get_size()
+	var out: Texture2D = tex
+	if ts.x > LEGEND_ICON_BOX.x or ts.y > LEGEND_ICON_BOX.y:
+		var s := minf(LEGEND_ICON_BOX.x / ts.x, LEGEND_ICON_BOX.y / ts.y)
+		var img := tex.get_image()
+		if img.is_compressed():
+			img.decompress()
+		img.resize(maxi(int(ts.x * s), 1), maxi(int(ts.y * s), 1), Image.INTERPOLATE_LANCZOS)
+		out = ImageTexture.create_from_image(img)
+	_legend_icon_cache[path] = out
+	return out
+
+
 func _make_legend_region_content(region: Dictionary) -> Control:
 	# 填充方向：h=行满转下一行（HFlow，纵向滚动）；v=列满转下一列（VFlow，水平滚动）
 	var flow: Container
@@ -4707,8 +4736,7 @@ func _make_legend_region_content(region: Dictionary) -> Control:
 		var btn := Button.new()
 		btn.focus_mode = Control.FOCUS_NONE
 		btn.set_meta("legend_item", true)
-		btn.icon = Store.load_texture_from_project(project_id, String(item.get("icon_path", "")))
-		btn.add_theme_constant_override("icon_max_width", 24)  # 原图可能很大，等比压到 24
+		btn.icon = _legend_icon_texture(String(item.get("icon_path", "")))
 		btn.text = String(item.get("desc", ""))
 		if preview_mode:
 			btn.tooltip_text = "点击列出地图上所有使用该图标的组件（含主/副图标与悬浮注释图标）"
@@ -4949,10 +4977,10 @@ func _build_legend_region_inspector(region: Dictionary) -> void:
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 4)
 		var tr := TextureRect.new()
-		tr.texture = Store.load_texture_from_project(project_id, String(item.get("icon_path", "")))
+		tr.texture = _legend_icon_texture(String(item.get("icon_path", "")))
 		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		tr.custom_minimum_size = Vector2(28, 28)
+		tr.custom_minimum_size = Vector2(LEGEND_ICON_BOX.x, LEGEND_ICON_BOX.y)
 		row.add_child(tr)
 		var edit := LineEdit.new()
 		edit.text = String(item.get("desc", ""))
@@ -5092,11 +5120,10 @@ func _build_legend_list_inspector() -> void:
 		_inspector_box.add_child(_hint_label("（地图上没有使用该图标的组件）"))
 	for c: Dictionary in comps:
 		var btn := Button.new()
-		# 条目显示组件主图标（仅悬浮图标的组件可能无主图标，则只显示文本）
+		# 条目显示组件主图标（fit 显示盒：宽图标更宽，高图标不撑行）
 		var main_icon := String(c.get("main_icon", ""))
 		if main_icon != "":
-			btn.icon = Store.load_texture_from_project(project_id, main_icon)
-			btn.add_theme_constant_override("icon_max_width", 24)
+			btn.icon = _legend_icon_texture(main_icon)
 		btn.text = String(c["name"])
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
