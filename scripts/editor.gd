@@ -661,8 +661,8 @@ func _on_icon_lib_pick(index: int) -> void:
 				_set_status("先在底部面板选中一个图文区域")
 				return
 			_begin_mutation("添加区域图片")
-			(region_r["images"] as Array).append({"path": rel, "scale": 1.0,
-				"row": _bottom_next_row(region_r)})
+			(region_r["items"] as Array).append({"type": "image", "path": rel,
+				"scale": 1.0, "row": _bottom_next_row(region_r)})
 			_commit_mutation()
 			_after_mutation()
 		"legend_item":
@@ -4258,8 +4258,8 @@ func _on_file_selected(path: String) -> void:
 			if region9.is_empty():
 				return
 			_begin_mutation("添加区域图片")
-			(region9["images"] as Array).append({"path": rel9, "scale": 1.0,
-				"row": _bottom_next_row(region9)})
+			(region9["items"] as Array).append({"type": "image", "path": rel9,
+				"scale": 1.0, "row": _bottom_next_row(region9)})
 			_commit_mutation()
 			Store.upsert_icon_library(project_data, rel9)
 			_after_mutation()
@@ -4428,7 +4428,49 @@ func _bottom_regions_data() -> Array:
 		return []
 	if not map_data.has("bottom_panel"):
 		map_data["bottom_panel"] = Store.new_bottom_region_data()
-	return (map_data["bottom_panel"] as Dictionary).get("regions", [])
+	var regions: Array = (map_data["bottom_panel"] as Dictionary).get("regions", [])
+	for r: Dictionary in regions:
+		_migrate_bottom_region(r)
+	return regions
+
+
+## 旧图文区域数据迁移:texts/images 两数组 → 统一有序 items(按行合并,行内
+## 文本在前图片在后;旧 offset 数据按每 40px 纵向 ≈ 一行折算)。幂等。
+func _migrate_bottom_region(region: Dictionary) -> void:
+	if String(region.get("type", "")) != "text_image" or region.has("items"):
+		return
+	var texts: Array = region.get("texts", [])
+	var images: Array = region.get("images", [])
+	var rows := {}
+	for t: Dictionary in texts:
+		var r: int = _bottom_row_of(t)
+		if not rows.has(r):
+			rows[r] = true
+	for img in images:
+		var r2: int = _bottom_row_of(img)
+		if not rows.has(r2):
+			rows[r2] = true
+	var sorted_rows: Array = rows.keys()
+	sorted_rows.sort()
+	var items: Array = []
+	for r: int in sorted_rows:
+		for t: Dictionary in texts:
+			if _bottom_row_of(t) != r:
+				continue
+			var it: Dictionary = {"type": "text", "row": r, "content": String(t.get("content", "")),
+				"font_size": int(t.get("font_size", 16)), "color": String(t.get("color", "#ffffff"))}
+			if t.has("id"):
+				it["id"] = t["id"]
+			items.append(it)
+		for img in images:
+			if _bottom_row_of(img) != r:
+				continue
+			var it2: Dictionary = {"type": "image", "row": r,
+				"path": _bottom_image_path(img), "scale": _bottom_image_scale(img)}
+			items.append(it2)
+	region["items"] = items
+	region.erase("texts")
+	region.erase("images")
 
 
 func _bottom_region_by_id(region_id: String) -> Dictionary:
@@ -4674,55 +4716,40 @@ func _bottom_image_scale(img) -> float:
 
 
 func _make_text_image_region_content(region: Dictionary) -> Control:
-	# 行模型：每个文本/图片指定"第几行"，同行元素横排，按行号纵向排列
+	# 统一 items 列表:数组顺序 = 显示顺序,row 变化处换行(同行元素横排)
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 6)
-	var texts: Array = region.get("texts", [])
-	var images: Array = region.get("images", [])
-	var row_texts := {}
-	var row_imgs := {}
-	for t: Dictionary in texts:
-		var r := _bottom_row_of(t)
-		if not row_texts.has(r):
-			row_texts[r] = []
-		(row_texts[r] as Array).append(t)
-	for img in images:
-		var r2 := _bottom_row_of(img)
-		if not row_imgs.has(r2):
-			row_imgs[r2] = []
-		(row_imgs[r2] as Array).append(img)
-	var row_ids := {}
-	for r: int in row_texts:
-		row_ids[r] = true
-	for r: int in row_imgs:
-		row_ids[r] = true
-	var sorted_rows: Array = row_ids.keys()
-	sorted_rows.sort()
-	for r: int in sorted_rows:
-		var h := HBoxContainer.new()
-		h.add_theme_constant_override("separation", 8)
-		for t: Dictionary in row_texts.get(r, []):
+	var items: Array = region.get("items", [])
+	var h: HBoxContainer = null
+	var prev_row := -1
+	for it: Dictionary in items:
+		var r: int = int(it.get("row", 0))
+		if h == null or r != prev_row:
+			h = HBoxContainer.new()
+			h.add_theme_constant_override("separation", 8)
+			v.add_child(h)
+			prev_row = r
+		if String(it.get("type", "text")) == "text":
 			var lbl := Label.new()
-			lbl.text = String(t.get("content", ""))
+			lbl.text = String(it.get("content", ""))
 			lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			# HBox 中 autowrap Label 的 min 宽会退化成单字（撑爆布局），
 			# 给最小宽度 + 平分剩余宽度
-			lbl.custom_minimum_size = Vector2(120.0, float(t.get("font_size", 16)) * 1.4)
+			lbl.custom_minimum_size = Vector2(120.0, float(it.get("font_size", 16)) * 1.4)
 			lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			lbl.add_theme_font_size_override("font_size", int(t.get("font_size", 16)))
-			lbl.add_theme_color_override("font_color", Color(String(t.get("color", "#ffffff"))))
+			lbl.add_theme_font_size_override("font_size", int(it.get("font_size", 16)))
+			lbl.add_theme_color_override("font_color", Color(String(it.get("color", "#ffffff"))))
 			h.add_child(lbl)
-		for img in row_imgs.get(r, []):
+		else:
 			var tr := TextureRect.new()
-			tr.texture = Store.load_texture_from_project(project_id, _bottom_image_path(img))
+			tr.texture = Store.load_texture_from_project(project_id, String(it.get("path", "")))
 			tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 			tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-			tr.custom_minimum_size = Vector2(48.0, 48.0) * maxf(_bottom_image_scale(img), 0.05)
+			tr.custom_minimum_size = Vector2(48.0, 48.0) * maxf(float(it.get("scale", 1.0)), 0.05)
 			h.add_child(tr)
-		v.add_child(h)
-	if texts.is_empty() and images.is_empty():
+	if items.is_empty():
 		var hint := Label.new()
-		hint.text = "（空图文区域：选中后右侧添加，可指定每项所在行）"
+		hint.text = "（空图文区域：选中后右侧添加，拖拽条目排序）"
 		hint.modulate = Color(1, 1, 1, 0.4)
 		v.add_child(hint)
 	return v
@@ -4740,10 +4767,8 @@ func _bottom_row_of(item) -> int:
 ## 新增元素的默认行号：最后一行的下一行
 func _bottom_next_row(region: Dictionary) -> int:
 	var r := 0
-	for t: Dictionary in region.get("texts", []):
-		r = maxi(r, _bottom_row_of(t) + 1)
-	for img in region.get("images", []):
-		r = maxi(r, _bottom_row_of(img) + 1)
+	for it: Dictionary in region.get("items", []):
+		r = maxi(r, _bottom_row_of(it) + 1)
 	return r
 
 
@@ -4993,94 +5018,82 @@ func _build_bottom_region_inspector() -> bool:
 
 
 func _build_text_image_region_inspector(region: Dictionary) -> void:
-	_section_header_into(_inspector_box, "文本")
-	var texts: Array = region.get("texts", [])
-	for i in texts.size():
+	_section_header_into(_inspector_box, "内容（按住条目上下拖拽排序）")
+	var items: Array = region.get("items", [])
+	var list_box := VBoxContainer.new()
+	list_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_inspector_box.add_child(list_box)
+	for i in items.size():
+		var it: Dictionary = items[i]
+		var is_text := String(it.get("type", "text")) == "text"
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 4)
-		var edit := LineEdit.new()
-		edit.text = String((texts[i] as Dictionary).get("content", ""))
-		edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		edit.text_submitted.connect(_on_bottom_text_submitted.bind(region, i))
-		row.add_child(edit)
-		var up_btn := Button.new()
-		up_btn.text = "↑"
-		up_btn.custom_minimum_size = Vector2(24, 0)
-		up_btn.tooltip_text = "上移一行"
-		up_btn.pressed.connect(_on_bottom_text_row_move.bind(region, i, -1))
-		row.add_child(up_btn)
-		var down_btn := Button.new()
-		down_btn.text = "↓"
-		down_btn.custom_minimum_size = Vector2(24, 0)
-		down_btn.tooltip_text = "下移一行"
-		down_btn.pressed.connect(_on_bottom_text_row_move.bind(region, i, 1))
-		row.add_child(down_btn)
-		var size_spin := SpinBox.new()
-		size_spin.min_value = 8.0
-		size_spin.max_value = 72.0
-		size_spin.step = 1.0
-		size_spin.value = float((texts[i] as Dictionary).get("font_size", 16))
-		size_spin.custom_minimum_size = Vector2(52, 0)
-		size_spin.tooltip_text = "文字大小"
-		size_spin.value_changed.connect(_on_bottom_text_size_changed.bind(region, i))
-		row.add_child(size_spin)
-		var color_btn := ColorPickerButton.new()
-		color_btn.color = Color(String((texts[i] as Dictionary).get("color", "#ffffff")))
-		color_btn.custom_minimum_size = Vector2(28, 28)
-		color_btn.tooltip_text = "文字颜色"
-		color_btn.color_changed.connect(_on_bottom_text_color_changed.bind(region, i))
-		row.add_child(color_btn)
-		row.add_child(_del_button(_on_bottom_del_text.bind(region, i)))
-		_inspector_box.add_child(row)
+		row.set_meta("bottom_item", true)
+		# 拖拽排序:按住条目上下拖,底部面板显示同步
+		row.gui_input.connect(_on_bottom_item_drag_input.bind(region, i, list_box))
+		var drag_hint := Label.new()
+		drag_hint.text = "⋮≡"
+		drag_hint.tooltip_text = "按住拖拽排序（row 变化处换行）"
+		drag_hint.modulate = Color(1, 1, 1, 0.5)
+		row.add_child(drag_hint)
+		var tag := Label.new()
+		tag.text = "文" if is_text else "图"
+		tag.tooltip_text = "文本条目" if is_text else "图片条目"
+		tag.custom_minimum_size = Vector2(20, 0)
+		row.add_child(tag)
+		if is_text:
+			var edit := LineEdit.new()
+			edit.text = String(it.get("content", ""))
+			edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			edit.text_submitted.connect(_on_bottom_text_submitted.bind(region, i))
+			row.add_child(edit)
+			var size_spin := SpinBox.new()
+			size_spin.min_value = 8.0
+			size_spin.max_value = 72.0
+			size_spin.step = 1.0
+			size_spin.value = float(it.get("font_size", 16))
+			size_spin.custom_minimum_size = Vector2(52, 0)
+			size_spin.tooltip_text = "文字大小"
+			size_spin.value_changed.connect(_on_bottom_text_size_changed.bind(region, i))
+			row.add_child(size_spin)
+			var color_btn := ColorPickerButton.new()
+			color_btn.color = Color(String(it.get("color", "#ffffff")))
+			color_btn.custom_minimum_size = Vector2(28, 28)
+			color_btn.tooltip_text = "文字颜色"
+			color_btn.color_changed.connect(_on_bottom_text_color_changed.bind(region, i))
+			row.add_child(color_btn)
+		else:
+			var name_lbl := Label.new()
+			name_lbl.text = String(it.get("path", "")).get_file()
+			name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			name_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			row.add_child(name_lbl)
+			var sc_spin := SpinBox.new()
+			sc_spin.min_value = 0.1
+			sc_spin.max_value = 4.0
+			sc_spin.step = 0.1
+			sc_spin.value = float(it.get("scale", 1.0))
+			sc_spin.custom_minimum_size = Vector2(52, 0)
+			sc_spin.tooltip_text = "图片缩放（基准 48px）"
+			sc_spin.value_changed.connect(_on_bottom_img_scale_changed.bind(region, i))
+			row.add_child(sc_spin)
+		row.add_child(_del_button(_on_bottom_item_del.bind(region, i)))
+		list_box.add_child(row)
+	var btn_row := HBoxContainer.new()
+	btn_row.add_theme_constant_override("separation", 4)
 	var add_text_btn := Button.new()
-	add_text_btn.text = "+ 添加文本"
+	add_text_btn.text = "+ 文本"
 	add_text_btn.pressed.connect(_on_bottom_add_text.bind(region))
-	_inspector_box.add_child(add_text_btn)
-
-	_section_header_into(_inspector_box, "图片")
-	var images: Array = region.get("images", [])
-	for i in images.size():
-		var row2 := HBoxContainer.new()
-		row2.add_theme_constant_override("separation", 4)
-		var name_lbl := Label.new()
-		name_lbl.text = _bottom_image_path(images[i]).get_file()
-		name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		name_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		row2.add_child(name_lbl)
-		var up_btn2 := Button.new()
-		up_btn2.text = "↑"
-		up_btn2.custom_minimum_size = Vector2(24, 0)
-		up_btn2.tooltip_text = "上移一行"
-		up_btn2.pressed.connect(_on_bottom_img_row_move.bind(region, i, -1))
-		row2.add_child(up_btn2)
-		var down_btn2 := Button.new()
-		down_btn2.text = "↓"
-		down_btn2.custom_minimum_size = Vector2(24, 0)
-		down_btn2.tooltip_text = "下移一行"
-		down_btn2.pressed.connect(_on_bottom_img_row_move.bind(region, i, 1))
-		row2.add_child(down_btn2)
-		var sc_spin := SpinBox.new()
-		sc_spin.min_value = 0.1
-		sc_spin.max_value = 4.0
-		sc_spin.step = 0.1
-		sc_spin.value = _bottom_image_scale(images[i])
-		sc_spin.custom_minimum_size = Vector2(52, 0)
-		sc_spin.tooltip_text = "图片缩放（基准 48px）"
-		sc_spin.value_changed.connect(_on_bottom_img_scale_changed.bind(region, i))
-		row2.add_child(sc_spin)
-		row2.add_child(_del_button(_on_bottom_del_image.bind(region, i)))
-		_inspector_box.add_child(row2)
-	var img_btn_row := HBoxContainer.new()
-	img_btn_row.add_theme_constant_override("separation", 4)
+	btn_row.add_child(add_text_btn)
 	var lib_btn := Button.new()
-	lib_btn.text = "+ 从图标库选择"
+	lib_btn.text = "+ 图片（图标库）"
 	lib_btn.pressed.connect(_open_icon_lib.bind("region"))
-	img_btn_row.add_child(lib_btn)
+	btn_row.add_child(lib_btn)
 	var file_btn := Button.new()
-	file_btn.text = "+ 从文件添加"
+	file_btn.text = "+ 图片（文件）"
 	file_btn.pressed.connect(_open_file_dialog.bind("region_img_add"))
-	img_btn_row.add_child(file_btn)
-	_inspector_box.add_child(img_btn_row)
+	btn_row.add_child(file_btn)
+	_inspector_box.add_child(btn_row)
 
 
 func _build_legend_region_inspector(region: Dictionary) -> void:
@@ -5149,92 +5162,118 @@ func _build_legend_region_inspector(region: Dictionary) -> void:
 
 
 func _on_bottom_text_submitted(new_text: String, region: Dictionary, index: int) -> void:
-	var texts: Array = region.get("texts", [])
-	if index < 0 or index >= texts.size():
+	var items: Array = region.get("items", [])
+	if index < 0 or index >= items.size():
 		return
 	_begin_mutation("修改区域文本")
-	(texts[index] as Dictionary)["content"] = new_text
+	(items[index] as Dictionary)["content"] = new_text
 	_commit_mutation()
 	_after_mutation()
 
 
 func _on_bottom_add_text(region: Dictionary) -> void:
 	_begin_mutation("区域添加文本")
-	var t := Store.new_bottom_text("新文本")
-	t["row"] = _bottom_next_row(region)
-	(region["texts"] as Array).append(t)
+	(region["items"] as Array).append({"type": "text", "id": Store.gen_id("btx"),
+		"content": "新文本", "font_size": 16, "color": "#ffffff",
+		"row": _bottom_next_row(region)})
 	_commit_mutation()
 	_after_mutation()
 
 
-func _on_bottom_del_text(region: Dictionary, index: int) -> void:
-	var texts: Array = region.get("texts", [])
-	if index < 0 or index >= texts.size():
+## 检查器统一条目列表:按住上下拖拽排序(指针捕获,拖拽中 move_child 不重建)
+var _bottom_item_drag := {}  # {region, index, start_y, moved, box}
+
+func _on_bottom_item_drag_input(event: InputEvent, region: Dictionary, index: int,
+		list_box: VBoxContainer) -> void:
+	if event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+		get_viewport().set_input_as_handled()  # 条目上的按下/松开不穿透画布
+		if (event as InputEventMouseButton).pressed:
+			_bottom_item_drag = {"region": region, "index": index,
+				"start_y": (event as InputEventMouseButton).global_position.y,
+				"moved": false, "box": list_box}
+		elif _bottom_item_drag.get("region", {}) == region:
+			if _bottom_item_drag.get("moved", false):
+				Store.save_project(project_id, project_data)  # 实时调参不进历史
+				_rebuild_bottom_panel()
+				_rebuild_inspector()  # 刷新条目 bind 的 index
+			_bottom_item_drag = {}
+	elif event is InputEventMouseMotion and _bottom_item_drag.get("region", {}) == region 			and _bottom_item_drag.get("box", null) == list_box:
+		var gy: float = (event as InputEventMouseMotion).global_position.y
+		if not _bottom_item_drag.get("moved", false):
+			if absf(gy - float(_bottom_item_drag.get("start_y", gy))) < 5.0:
+				return
+			_bottom_item_drag["moved"] = true
+		_bottom_item_drag_to_nearest(gy, list_box, region)
+
+
+## 把拖拽中的条目移到鼠标最近条目处(row 继承目标位置相邻元素,底部显示同步)
+func _bottom_item_drag_to_nearest(gy: float, list_box: VBoxContainer, region: Dictionary) -> void:
+	var rows: Array = []
+	for c in list_box.get_children():
+		if c is Control and (c as Control).has_meta("bottom_item"):
+			rows.append(c)
+	var items: Array = region.get("items", [])
+	var cur_i := int(_bottom_item_drag.get("index", 0))
+	if cur_i < 0 or cur_i >= rows.size() or cur_i >= items.size():
 		return
-	_begin_mutation("删除区域文本")
-	texts.remove_at(index)
+	var best_i := cur_i
+	var best_d := INF
+	for r: Control in rows:
+		var d: float = absf(r.get_global_rect().get_center().y - gy)
+		if d < best_d:
+			best_d = d
+			best_i = rows.find(r)
+	if best_i == cur_i:
+		return
+	var item: Dictionary = items[cur_i]
+	items.remove_at(cur_i)
+	items.insert(best_i, item)
+	# row 继承目标位置相邻元素（拖到哪行就归哪行）
+	var neighbor := -1
+	if best_i > 0:
+		neighbor = int((items[best_i - 1] as Dictionary).get("row", 0))
+	elif best_i < items.size() - 1:
+		neighbor = int((items[best_i + 1] as Dictionary).get("row", 0))
+	if neighbor >= 0:
+		item["row"] = neighbor
+	_bottom_item_drag["index"] = best_i
+	list_box.move_child(rows[cur_i], best_i)  # 实时反馈,不重建(重建会丢指针捕获)
+	_rebuild_bottom_panel()  # 底部显示同步
+
+
+func _on_bottom_item_del(region: Dictionary, index: int) -> void:
+	var items: Array = region.get("items", [])
+	if index < 0 or index >= items.size():
+		return
+	_begin_mutation("删除区域条目")
+	items.remove_at(index)
 	_commit_mutation()
 	_after_mutation()
-
-
-func _on_bottom_del_image(region: Dictionary, index: int) -> void:
-	var images: Array = region.get("images", [])
-	if index < 0 or index >= images.size():
-		return
-	_begin_mutation("删除区域图片")
-	images.remove_at(index)
-	_commit_mutation()
-	_after_mutation()
-
-
-func _on_bottom_text_row_move(region: Dictionary, index: int, dir: int) -> void:
-	var texts: Array = region.get("texts", [])
-	if index < 0 or index >= texts.size():
-		return
-	var row := _bottom_row_of(texts[index])
-	if row + dir < 0:
-		return  # 已在第 0 行
-	(texts[index] as Dictionary)["row"] = row + dir
-	_rebuild_bottom_panel()
-
-
-func _on_bottom_img_row_move(region: Dictionary, index: int, dir: int) -> void:
-	var images: Array = region.get("images", [])
-	if index < 0 or index >= images.size():
-		return
-	var img = images[index]
-	var row := _bottom_row_of(img)
-	if row + dir < 0:
-		return
-	images[index] = {"path": _bottom_image_path(img), "scale": _bottom_image_scale(img),
-		"row": row + dir}
-	_rebuild_bottom_panel()
 
 
 func _on_bottom_text_size_changed(value: float, region: Dictionary, index: int) -> void:
-	var texts: Array = region.get("texts", [])
-	if index < 0 or index >= texts.size():
+	var items: Array = region.get("items", [])
+	if index < 0 or index >= items.size():
 		return
 	# 与组件图标微调同模式：直接改数据 + 只刷显示，不重建检查器
 	# （SpinBox 拖动中重建会销毁控件打断输入）；落盘随 Ctrl+S
-	(texts[index] as Dictionary)["font_size"] = int(value)
+	(items[index] as Dictionary)["font_size"] = int(value)
 	_rebuild_bottom_panel()
 
 
 func _on_bottom_text_color_changed(color: Color, region: Dictionary, index: int) -> void:
-	var texts: Array = region.get("texts", [])
-	if index < 0 or index >= texts.size():
+	var items: Array = region.get("items", [])
+	if index < 0 or index >= items.size():
 		return
-	(texts[index] as Dictionary)["color"] = color.to_html(false)
+	(items[index] as Dictionary)["color"] = color.to_html(false)
 	_rebuild_bottom_panel()
 
 
 func _on_bottom_img_scale_changed(value: float, region: Dictionary, index: int) -> void:
-	var images: Array = region.get("images", [])
-	if index < 0 or index >= images.size():
+	var items: Array = region.get("items", [])
+	if index < 0 or index >= items.size():
 		return
-	# 旧数据为纯路径字符串，先迁移为 {path, scale}
-	images[index] = {"path": _bottom_image_path(images[index]), "scale": value}
+	(items[index] as Dictionary)["scale"] = value
 	_rebuild_bottom_panel()
 
 

@@ -521,8 +521,7 @@ func new_map_data(map_name: String, pos: Vector2) -> Dictionary:
 func new_bottom_region(kind: String) -> Dictionary:
 	var r := {"id": gen_id("br"), "type": kind, "ratio": 1.0}
 	if kind == "text_image":
-		r["texts"] = []
-		r["images"] = []
+		r["items"] = []  # 统一有序条目:{type:"text"/"image", row, ...}
 	else:
 		r["source_map_id"] = ""  # 空 = 本地图例；否则调用其他地图的图例
 	return r

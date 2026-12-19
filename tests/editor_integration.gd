@@ -1197,7 +1197,8 @@ func _run() -> void:
 	# 图文：文本增改 + 图片（文件导入自动入库）
 	editor._on_bottom_add_text(region38a)
 	editor._on_bottom_text_submitted("补给点说明", region38a, 0)
-	_check(String(((region38a["texts"] as Array)[0] as Dictionary)["content"]) == "补给点说明", "区域文本增改")
+	_check(String(((region38a["items"] as Array)[0] as Dictionary)["content"]) == "补给点说明",
+		"区域文本增改")
 	var img38 := Image.create(6, 6, false, Image.FORMAT_RGBA8)
 	img38.fill(Color(0.9, 0.7, 0.1))
 	var src38 := ProjectSettings.globalize_path("user://bottom_region_img.png")
@@ -1205,43 +1206,51 @@ func _run() -> void:
 	editor._select_bottom_region(String(region38a["id"]))
 	editor._file_purpose = "region_img_add"
 	editor._on_file_selected(src38)
-	_check((region38a["images"] as Array).size() == 1, "区域图片添加（文件导入）")
-	# 图文编辑：每项自定义位置 + 文字大小/颜色 + 图片缩放（显示层同步生效）
+	_check((region38a["items"] as Array).size() == 2, "区域图片添加（文件导入,items 统一列表）")
+	# 图文编辑:统一 items 列表 + 拖拽排序 + 字号/颜色/缩放(显示层同步生效)
 	editor._on_bottom_text_size_changed(24.0, region38a, 0)
 	editor._on_bottom_text_color_changed(Color(1.0, 0.5, 0.0), region38a, 0)
-	_check(int((region38a["texts"][0] as Dictionary).get("font_size", 0)) == 24
-		and String((region38a["texts"][0] as Dictionary).get("color", "")) == "ff8000",
+	_check(int((region38a["items"][0] as Dictionary).get("font_size", 0)) == 24
+		and String((region38a["items"][0] as Dictionary).get("color", "")) == "ff8000",
 		"文字大小与颜色写入")
-	editor._on_bottom_img_scale_changed(1.5, region38a, 0)
-	_check(absf(float((region38a["images"][0] as Dictionary).get("scale", 0.0)) - 1.5) < 0.01,
-		"图片缩放写入（旧字符串数据迁移为字典）")
-	# ↑↓ 按钮移动行:文本与图片各下移一行到第 1 行(同行横排),再下移文本分行
-	editor._on_bottom_img_row_move(region38a, 0, 1)
-	editor._on_bottom_text_row_move(region38a, 0, 1)
-	_check(int((region38a["texts"][0] as Dictionary).get("row", -1)) == 1
-		and int((region38a["images"][0] as Dictionary).get("row", -1)) == 1,
-		"↑↓ 按钮移动行号写入")
+	editor._on_bottom_img_scale_changed(1.5, region38a, 1)
+	_check(absf(float((region38a["items"][1] as Dictionary).get("scale", 0.0)) - 1.5) < 0.01,
+		"图片缩放写入")
+	# 拖拽排序:图片(items[1])拖到 items[0] 前 → 顺序交换,row 继承目标行
+	var fake_list38 := VBoxContainer.new()
+	add_child(fake_list38)
+	for k in 2:
+		var frow := HBoxContainer.new()
+		frow.set_meta("bottom_item", true)
+		frow.add_child(Label.new())
+		fake_list38.add_child(frow)
+	await get_tree().process_frame
+	editor._bottom_item_drag = {"region": region38a, "index": 1, "start_y": 0.0,
+		"moved": true, "box": fake_list38}
+	editor._bottom_item_drag_to_nearest(
+		fake_list38.get_child(0).get_global_rect().get_center().y, fake_list38, region38a)
+	_check(String((region38a["items"][0] as Dictionary).get("type", "")) == "image"
+		and String((region38a["items"][1] as Dictionary).get("type", "")) == "text",
+		"拖拽排序交换条目顺序")
+	_check(int((region38a["items"][0] as Dictionary).get("row", -1)) == 0,
+		"拖拽后 row 继承目标位置相邻行")
+	_check(editor._bottom_regions_box.get_child(0).get_child(0).get_child(0).get_child_count() == 1,
+		"同行元素合并为一个横排行(图片在前)")
+	editor._bottom_item_drag = {}
+	fake_list38.queue_free()
+	# 显示层:行内 [图片, 文本]
 	var ti_v38: VBoxContainer = (editor._bottom_regions_box.get_child(0).get_child(0)
 		as ScrollContainer).get_child(0) as VBoxContainer
-	_check(ti_v38.get_child_count() == 1 and ti_v38.get_child(0) is HBoxContainer,
-		"同行元素合并为一个横排行")
 	var row38h: HBoxContainer = ti_v38.get_child(0) as HBoxContainer
-	var lbl38i: Label = row38h.get_child(0) as Label
-	var tr38i: TextureRect = row38h.get_child(1) as TextureRect
-	_check(tr38i != null and lbl38i != null, "图文区域行模型渲染（行内先文本后图片）")
+	var tr38i: TextureRect = row38h.get_child(0) as TextureRect
+	var lbl38i: Label = row38h.get_child(1) as Label
 	_check(absf(tr38i.custom_minimum_size.x - 72.0) < 0.01,
 		"图片缩放显示生效（48*1.5=72）")
 	_check(lbl38i.get_theme_font_size("font_size") == 24
 		and lbl38i.get_theme_color("font_color") == Color("ff8000"),
 		"文字大小/颜色显示生效")
-	editor._on_bottom_text_row_move(region38a, 0, 1)  # 文本再下移一行 → 分两行
-	_check(editor._bottom_regions_box.get_child(0).get_child(0).get_child(0).get_child_count() == 2,
-		"不同行号分行纵向排列")
-	# 第 0 行边界:上移无效
-	editor._on_bottom_img_row_move(region38a, 0, -1)  # 图片 1→0
-	editor._on_bottom_img_row_move(region38a, 0, -1)  # 图片已在 0 行,不再移动
-	_check(int((region38a["images"][0] as Dictionary).get("row", -1)) == 0,
-		"第 0 行上移有边界保护")
+	# 鼠标不在 UI 上时 _mouse_over_ui 为 false（悬停拾取不被误屏蔽）
+	_check(editor._mouse_over_ui() == false, "无悬停控件时鼠标不在 UI 上")
 	# 组件：A 主图标 ×2（其一命名"补给站"）、B 主图标 ×1、无图标 ×1
 	var imgA := Image.create(6, 6, false, Image.FORMAT_RGBA8)
 	imgA.fill(Color(1.0, 0.0, 0.0))
