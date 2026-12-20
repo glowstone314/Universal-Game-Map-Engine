@@ -49,13 +49,11 @@ var _icon_lib_grid: GridContainer
 var _icon_lib_size := 64.0  # 缩略图显示尺寸（滑块可调）
 
 # 底部面板：可折叠；编辑模式划分为多个矩形区域（横向排列、可拖拽调宽）
-var _bottom_panel: PanelContainer
 var _bottom_header: HBoxContainer
 var _bottom_collapse_btn: Button
 var _bottom_add_text_region_btn: Button
 var _bottom_add_legend_btn: Button
 var _bottom_regions_box: HBoxContainer
-var _bottom_collapsed := false
 var _bottom_sel_id := ""          # 编辑模式下选中的区域 id
 var _bottom_drag_idx := -1        # 分隔条下标（区域 i 与 i+1 之间）
 var _bottom_drag_x := 0.0
@@ -65,21 +63,8 @@ var _legend_list_map_id := ""
 var _legend_list_icon := ""
 var _legend_drag := {}  # 编辑模式图例条目拖拽排序 {owner, index, start, moved, flow}
 var _legend_icon_cache := {}  # path -> ImageTexture（图例显示盒预缩放缓存）
-var _bottom_h := 190.0  # 底部面板高度（上缘拖拽条可调，120~500，持久化）
-var _left_collapsed := false  # 左右面板收起（把手展开，状态持久化）
-var _right_collapsed := false
-var _bottom_resize_handle: Control
-var _left_toggle_btn: Button
-var _right_toggle_btn: Button
-var _main_panel: Control  # 大面板容器：左右下三部分挂它之下，中上区域透出地图
-var _left_occupy_corner := false  # 左面板是否向下占用左下角（默认由底部面板占用）
-var _right_occupy_corner := false
-var _left_collapsed_before := false  # 进入预览前左面板的收起状态（退出恢复）
+var panel_system: PanelSystem  # 五区全屏面板系统（重做版，独立模块）
 var _preview_right_was_collapsed := false  # 图例点击前右面板收起状态
-const BOTTOM_H := 190.0
-const BOTTOM_H_COLLAPSED := 30.0
-const BOTTOM_H_MIN := 120.0
-const BOTTOM_H_MAX := 520.0
 const BOTTOM_REGION_MIN_RATIO := 0.08
 var _icon_lib_target := ""  # 添加目标："comp"（组件图标）/ "tip"（注释图标）/ "tpl"（模板图标）
 
@@ -89,12 +74,6 @@ const PANEL_LEFT_MIN := 170.0
 const PANEL_LEFT_MAX := 500.0
 const PANEL_RIGHT_MIN := 200.0
 const PANEL_RIGHT_MAX := 560.0
-var _panel_left_width := 230.0
-var _panel_right_width := 300.0
-var _panel_drag_side := ""  # "left" / "right" / ""
-var _panel_drag_offset := 0.0  # 按下时鼠标与面板内缘的水平距离
-var _left_handle: Control
-var _right_handle: Control
 
 # 方向键移动（Shift=10px；1 秒无操作合并为一条撤销记录）
 var _nudge_pending := false
@@ -139,8 +118,6 @@ var ui_layer: CanvasLayer
 var title_label: Label
 var _status_label: Label
 var _inspector_box: VBoxContainer
-var _left_panel: PanelContainer
-var _right_panel: PanelContainer
 var _mode_btn: Button
 var preview_mode := false  # M4：预览模式（看图 + 跳转导航，隐藏编辑面板）
 
@@ -211,11 +188,6 @@ func _ready() -> void:
 	_history_index = 0
 	ui_font_scale = Store.get_ui_font_scale()
 	comp_scale_with_view = bool(Store.get_editor_setting("comp_scale_with_view", true))
-	_panel_left_width = clampf(float(Store.get_editor_setting("ui_left_width", 230.0)), PANEL_LEFT_MIN, PANEL_LEFT_MAX)
-	_panel_right_width = clampf(float(Store.get_editor_setting("ui_right_width", 300.0)), PANEL_RIGHT_MIN, PANEL_RIGHT_MAX)
-	_bottom_h = clampf(float(Store.get_editor_setting("bottom_panel_h", 190.0)), BOTTOM_H_MIN, BOTTOM_H_MAX)
-	_left_collapsed = bool(Store.get_editor_setting("ui_left_collapsed", false))
-	_right_collapsed = bool(Store.get_editor_setting("ui_right_collapsed", false))
 	_build_world()
 	_build_ui()
 	_refresh_all()
@@ -238,14 +210,9 @@ func _process(delta: float) -> void:
 		_region_drag_end()
 	if ( _drag_origin or _drag_calib ) and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		_coord_drag_end()
-	if _panel_drag_side != "" and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
-		_panel_drag_end()
 	if _bottom_drag_idx >= 0 and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
-		_bottom_drag_idx = -1  # 分隔条拖拽 release 丢失的兜底
+		_bottom_drag_idx = -1  # 区域分隔条拖拽 release 丢失的兜底
 		Store.save_project(project_id, project_data)
-	if _bottom_drag_idx == -2 and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
-		_bottom_drag_idx = -1  # 底部高度拖拽 release 丢失的兜底
-		Store.set_editor_setting("bottom_panel_h", _bottom_h)
 	# 方向键移动：1 秒无按键则把整段移动合并为一条撤销记录
 	if _nudge_pending:
 		_nudge_idle += delta
@@ -357,7 +324,7 @@ func _refresh_all() -> void:
 	_refresh_ref_list()
 	_sync_map_ui()
 	_rebuild_bottom_panel()
-	_layout_bottom_panel()
+	panel_system.refresh()
 	_rebuild_inspector()
 	_refresh_templates()
 
@@ -402,13 +369,6 @@ func _build_ui() -> void:
 	_ui_theme.default_font_size = _fs(16)
 	_ui_root.theme = _ui_theme
 	ui_layer.add_child(_ui_root)
-	# 大面板容器：左/右/下三部分挂它之下，合成一块覆盖地图画面的面板；
-	# 自身 IGNORE 且无背景，中上区域空白——直接显示和操作下方地图
-	_main_panel = Control.new()
-	_main_panel.name = "MainPanel"
-	_main_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_main_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_ui_root.add_child(_main_panel)
 	_build_dialogs()
 	_build_other_dialogs()
 	_build_ui_panels()
@@ -506,10 +466,65 @@ func _build_dialogs() -> void:
 	add_child(_icon_lib_dialog)
 
 
+## 字体缩放变更后重建全部面板并回填数据
+func _rebuild_ui() -> void:
+	for child in _ui_root.get_children():
+		_ui_root.remove_child(child)
+		child.queue_free()
+	_build_ui_panels()  # 重建 panel_system 与全部面板内容
+	_build_tip_card()
+	_sync_map_ui()
+	var map_node := _current_map_node()
+	if map_node != null:
+		_refresh_coord_ui(map_node, map_node.map_data.get("coordinate_system", {}))
+	_refresh_calib_list()
+	_refresh_ref_list()
+	_refresh_templates()
+	_rebuild_inspector()
+	panel_system.set_preview(preview_mode)
+	if preview_mode:
+		_set_status("预览模式：滚轮缩放 / 左键或中键拖拽 / 右键旋转 / 点击绿色跳转标记导航（Esc 返回编辑）")
+
+
+func _build_ui_panels() -> void:
+	# 五区面板系统：机制（布局/拖拽/把手/占角/折叠）全在 PanelSystem，
+	# 这里只负责把各区内容填进它的内容容器
+	panel_system = PanelSystem.new()
+	panel_system.name = "PanelSystem"
+	panel_system.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_ui_root.add_child(panel_system)
+	panel_system.left_width = float(Store.get_editor_setting("ui_left_width", 230.0))
+	panel_system.right_width = float(Store.get_editor_setting("ui_right_width", 300.0))
+	panel_system.bottom_height = float(Store.get_editor_setting("bottom_panel_h", 190.0))
+	panel_system.left_collapsed = bool(Store.get_editor_setting("ui_left_collapsed", false))
+	panel_system.right_collapsed = bool(Store.get_editor_setting("ui_right_collapsed", false))
+	panel_system.bottom_collapsed = bool(Store.get_editor_setting("bottom_panel_collapsed", false))
+	panel_system.changed.connect(_on_panel_system_changed)
+	_build_topbar()
+	_build_left_panel()
+	_build_right_panel()
+	_build_statusbar()
+	_build_bottom_panel()
+	panel_system.refresh()
+	# 窗口缩放时重排；重建会重复走到这里，需防重复连接
+	if not get_viewport().size_changed.is_connected(panel_system.refresh):
+		get_viewport().size_changed.connect(panel_system.refresh)
+
+
+## 面板系统状态变化 → 持久化（宽度/高度/收起/折叠）
+func _on_panel_system_changed() -> void:
+	Store.set_editor_setting("ui_left_width", panel_system.left_width)
+	Store.set_editor_setting("ui_right_width", panel_system.right_width)
+	Store.set_editor_setting("bottom_panel_h", panel_system.bottom_height)
+	Store.set_editor_setting("ui_left_collapsed", panel_system.left_collapsed)
+	Store.set_editor_setting("ui_right_collapsed", panel_system.right_collapsed)
+	Store.set_editor_setting("bottom_panel_collapsed", panel_system.bottom_collapsed)
+
+
 func _build_topbar() -> void:
 	var top := PanelContainer.new()
-	top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
-	top.custom_minimum_size = Vector2(0, 48)
+	top.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	panel_system.top_bar.add_child(top)
 	var top_box := HBoxContainer.new()
 	top_box.add_theme_constant_override("separation", 12)
 	top.add_child(top_box)
@@ -544,7 +559,7 @@ func _build_topbar() -> void:
 	back_btn.text = "回主菜单"
 	back_btn.pressed.connect(_back_to_menu)
 	top_box.add_child(back_btn)
-	_ui_root.add_child(top)
+	
 
 
 func _on_settings_slider_changed(value: float) -> void:
@@ -708,237 +723,6 @@ func _apply_font_scale(v: float) -> void:
 	Store.set_ui_font_scale(ui_font_scale)
 	_ui_theme.default_font_size = _fs(16)
 	_rebuild_ui()
-
-
-## 字体缩放变更后重建全部面板并回填数据
-func _rebuild_ui() -> void:
-	for child in _ui_root.get_children():
-		_ui_root.remove_child(child)
-		child.queue_free()
-	# _main_panel 是 _ui_root 的子节点，随清理一起释放——重建容器再挂新面板
-	_main_panel = Control.new()
-	_main_panel.name = "MainPanel"
-	_main_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_main_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_ui_root.add_child(_main_panel)
-	_build_ui_panels()
-	_build_tip_card()
-	_sync_map_ui()
-	var map_node := _current_map_node()
-	if map_node != null:
-		_refresh_coord_ui(map_node, map_node.map_data.get("coordinate_system", {}))
-	_refresh_calib_list()
-	_refresh_ref_list()
-	_refresh_templates()
-	_rebuild_inspector()
-	_left_panel.visible = not preview_mode
-	_right_panel.visible = not preview_mode
-	_left_handle.visible = not preview_mode
-	_right_handle.visible = not preview_mode
-	if preview_mode:
-		_set_status("预览模式：滚轮缩放 / 左键或中键拖拽 / 右键旋转 / 点击绿色跳转标记导航（Esc 返回编辑）")
-
-
-func _build_ui_panels() -> void:
-	_build_topbar()
-	_build_left_panel()
-	_build_right_panel()
-	_build_statusbar()
-	_build_bottom_panel()
-	_left_handle = _make_panel_handle("left")
-	_right_handle = _make_panel_handle("right")
-	_left_toggle_btn = _make_panel_toggle("left")
-	_right_toggle_btn = _make_panel_toggle("right")
-	_layout_panel_handles()
-	# 窗口缩放时重排（不再每帧轮询）；重建面板会重复走到这里，需防重复连接
-	if not get_viewport().size_changed.is_connected(_layout_panel_handles):
-		get_viewport().size_changed.connect(_layout_panel_handles)
-
-
-## 侧面板有效宽度（唯一边界来源）：设置值与内容 min 宽取大者。
-## 锚定控件的 rect 会被 min 宽撑大，若下面板/拖拽条直接用设置值定位，
-## 内容较宽时左面板右边界与下面板左边界会错开成两条边——所有布局统一走这里。
-func _left_panel_width_eff() -> float:
-	var min_w := 0.0
-	if _left_panel != null and is_instance_valid(_left_panel):
-		min_w = _left_panel.get_combined_minimum_size().x
-	return maxf(_panel_left_width, min_w)
-
-
-func _right_panel_width_eff() -> float:
-	var min_w := 0.0
-	if _right_panel != null and is_instance_valid(_right_panel):
-		min_w = _right_panel.get_combined_minimum_size().x
-	return maxf(_panel_right_width, min_w)
-
-
-## 面板宽度拖拽条：贴在面板内缘，悬停显示左右箭头光标
-func _make_panel_handle(side: String) -> Control:
-	var h := ColorRect.new()
-	h.color = Color(1.0, 1.0, 1.0, 0.12)
-	h.mouse_default_cursor_shape = Control.CURSOR_HSIZE
-	h.set_meta("side", side)
-	h.gui_input.connect(_on_panel_handle_input.bind(side))
-	_ui_root.add_child(h)
-	return h
-
-
-func _on_panel_handle_input(event: InputEvent, side: String) -> void:
-	var h: Control = _left_handle if side == "left" else _right_handle
-	if event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
-		get_viewport().set_input_as_handled()  # 拖拽条上的点击不穿透画布
-		if (event as InputEventMouseButton).pressed:
-			var press_x := (h.get_global_transform() * (event as InputEventMouseButton).position).x
-			# 面板可能被内容 min 宽撑得比设置值宽（handle 贴实际边缘）。若以设置值为
-			# 拖拽基准，鼠标位移要先“吃掉”两者的差值，向窄方向才生效（表现为按住
-			# 拖一段距离面板才动）——按下瞬间把设置值对齐实际显示宽，双向即时响应。
-			# 用即时公式而非 size.x：拖拽中 offset 刚改过、size 要到帧末才重排，会滞后一帧
-			if side == "left":
-				_panel_left_width = clampf(_left_panel_width_eff(), PANEL_LEFT_MIN, PANEL_LEFT_MAX)
-			else:
-				_panel_right_width = clampf(_right_panel_width_eff(), PANEL_RIGHT_MIN, PANEL_RIGHT_MAX)
-			var edge_x := _panel_left_width if side == "left" \
-				else float(get_viewport().get_visible_rect().size.x) - _panel_right_width
-			_panel_drag_side = side
-			_panel_drag_offset = press_x - edge_x
-		elif _panel_drag_side == side:
-			_panel_drag_end()
-	elif event is InputEventMouseMotion and _panel_drag_side == side:
-		_panel_drag_to((h.get_global_transform() * (event as InputEventMouseMotion).position).x)
-
-
-func _panel_drag_to(global_x: float) -> void:
-	if _panel_drag_side == "left":
-		_panel_left_width = clampf(global_x - _panel_drag_offset, PANEL_LEFT_MIN, PANEL_LEFT_MAX)
-		if _left_panel != null and is_instance_valid(_left_panel):
-			_left_panel.offset_right = _panel_left_width
-	elif _panel_drag_side == "right":
-		var vp_w := get_viewport().get_visible_rect().size.x
-		_panel_right_width = clampf(vp_w - global_x + _panel_drag_offset, PANEL_RIGHT_MIN, PANEL_RIGHT_MAX)
-		if _right_panel != null and is_instance_valid(_right_panel):
-			_right_panel.offset_left = -_panel_right_width
-	_layout_panel_handles()
-	_layout_bottom_panel()  # 底部面板宽度实时跟随左右面板
-
-
-func _panel_drag_end() -> void:
-	if _panel_drag_side == "":
-		return
-	Store.set_editor_setting("ui_left_width", _panel_left_width)
-	Store.set_editor_setting("ui_right_width", _panel_right_width)
-	_panel_drag_side = ""
-
-
-func _layout_panel_handles() -> void:
-	if _left_handle == null or _right_handle == null:
-		return
-	var vp := get_viewport().get_visible_rect().size
-	# 边界唯一来源：设置值与内容 min 宽取大者（与下面板左/右边界严格同一条边）
-	var left_w := _left_panel_width_eff()
-	var right_w := _right_panel_width_eff()
-	# 左右面板收起时面板隐藏，拖拽条与把手贴屏幕边缘只剩展开把手
-	var bottom_eff := (BOTTOM_H_COLLAPSED if _bottom_collapsed else _bottom_h)
-	var left_hidden: bool = _left_collapsed  # 预览下左面板始终收起（_set_preview_mode 强制）
-	var right_hidden: bool = _right_collapsed  # 右面板预览下可展开（图例组件列表需要）
-	if _left_panel != null and is_instance_valid(_left_panel):
-		_left_panel.visible = not left_hidden
-		# 占角开关：占用时侧面板向下延伸到状态栏上缘；否则到底部面板上缘
-		_left_panel.offset_bottom = -32.0 if _left_occupy_corner else -32.0 - bottom_eff
-	_left_handle.visible = not left_hidden
-	_left_handle.position = Vector2(left_w - 3.0, 56.0)
-	# 下面板左边界恒 = 左面板右边界（收起才让位），整条边从工具栏下贯穿到状态栏上缘，
-	# 在左面板段和下面板段都可拖——是同一条边
-	_left_handle.size = Vector2(8.0, vp.y - 88.0)
-	if _right_panel != null and is_instance_valid(_right_panel):
-		_right_panel.visible = not right_hidden
-		_right_panel.offset_bottom = -32.0 if _right_occupy_corner else -32.0 - bottom_eff
-	_right_handle.visible = not right_hidden
-	_right_handle.position = Vector2(vp.x - right_w - 5.0, 56.0)
-	_right_handle.size = Vector2(8.0, vp.y - 88.0)
-	_layout_panel_toggles(vp)
-
-
-## 左右面板收起/展开把手：展开时贴面板内缘（‹ 收起），收起时贴屏幕边缘（› 展开）
-func _make_panel_toggle(side: String) -> Button:
-	var b := Button.new()
-	b.focus_mode = Control.FOCUS_NONE
-	b.custom_minimum_size = Vector2(20, 44)
-	b.tooltip_text = "收起面板" if side == "left" else "收起面板"
-	b.pressed.connect(_on_panel_toggle.bind(side))
-	_ui_root.add_child(b)
-	return b
-
-
-func _layout_panel_toggles(vp: Vector2) -> void:
-	if _left_toggle_btn == null or _right_toggle_btn == null:
-		return
-	# 左面板预览下始终收起（无把手）；右面板预览可见（图例组件列表需要，把手可用）
-	_left_toggle_btn.visible = not preview_mode
-	_right_toggle_btn.visible = not preview_mode or not _right_collapsed
-	if not _left_toggle_btn.visible and not _right_toggle_btn.visible:
-		return
-	_left_toggle_btn.text = "›" if _left_collapsed else "‹"
-	_right_toggle_btn.text = "‹" if _right_collapsed else "›"
-	_left_toggle_btn.tooltip_text = "展开左面板" if _left_collapsed else "收起左面板"
-	_right_toggle_btn.tooltip_text = "展开右面板" if _right_collapsed else "收起右面板"
-	var left_w := _left_panel_width_eff()
-	var right_w := _right_panel_width_eff()
-	if _left_collapsed:
-		_left_toggle_btn.position = Vector2(2.0, vp.y * 0.4)
-	else:
-		_left_toggle_btn.position = Vector2(left_w - 22.0, vp.y * 0.4)
-	if _right_collapsed:
-		_right_toggle_btn.position = Vector2(vp.x - 22.0, vp.y * 0.4)
-	else:
-		_right_toggle_btn.position = Vector2(vp.x - right_w + 2.0, vp.y * 0.4)
-
-
-## 左/右面板占用下角开关：开启时侧面板向下延伸到底部面板下缘，底部让位
-func _on_occupy_corner_toggled(on: bool, side: String) -> void:
-	if side == "left":
-		_left_occupy_corner = on
-	else:
-		_right_occupy_corner = on
-	_layout_panel_handles()
-	_layout_bottom_panel()
-	var which := "左" if side == "left" else "右"
-	var act := "占用" if on else "让出"
-	_set_status("%s面板将%s下角" % [which, act])
-
-
-func _on_panel_toggle(side: String) -> void:
-	if side == "left":
-		_left_collapsed = not _left_collapsed
-		Store.set_editor_setting("ui_left_collapsed", _left_collapsed)
-	else:
-		_right_collapsed = not _right_collapsed
-		Store.set_editor_setting("ui_right_collapsed", _right_collapsed)
-	_layout_panel_handles()
-	_layout_bottom_panel()  # 底部面板宽度跟随（收起侧不再占宽）
-	_set_status("左面板已%s" % ("收起" if _left_collapsed else "展开") if side == "left"
-		else "右面板已%s" % ("收起" if _right_collapsed else "展开"))
-
-
-## 底部面板高度拖拽条（面板上缘全宽）
-func _on_bottom_resize_input(event: InputEvent) -> void:
-	if event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
-		get_viewport().set_input_as_handled()
-		if (event as InputEventMouseButton).pressed:
-			_bottom_drag_idx = -2  # 复用卡住兜底通道：-2 = 底部高度拖拽
-			_bottom_drag_x = (event as InputEventMouseButton).global_position.y
-			_bottom_drag_pair = Vector2(_bottom_h, 0.0)
-		elif _bottom_drag_idx == -2:
-			_bottom_drag_idx = -1
-			Store.set_editor_setting("bottom_panel_h", _bottom_h)
-	elif event is InputEventMouseMotion and _bottom_drag_idx == -2:
-		# release 丢失由 _process 兜底清除（headless 测试直调时 Input 恒为未按，不在此检查）
-		var gy: float = (event as InputEventMouseMotion).global_position.y
-		_bottom_h = clampf(_bottom_drag_pair.x - (gy - _bottom_drag_x), BOTTOM_H_MIN, BOTTOM_H_MAX)
-		_layout_bottom_panel()
-		_layout_panel_handles()  # 侧面板下缘贴下面板上缘，高度变了必须同步（否则差一段旧高度）
-
-
-## 悬停注释卡片：跟随鼠标的浮动面板，内容来自组件的 tooltip 数据
 func _build_tip_card() -> void:
 	_tip_card = PanelContainer.new()
 	_tip_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1052,27 +836,11 @@ func _tip_elements(tip: Dictionary) -> Array:
 	tip["elements"] = els
 	return els
 func _build_left_panel() -> void:
-	var left := PanelContainer.new()
-	left.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
-	left.offset_top = 56.0
-	left.offset_right = _panel_left_width
-	left.offset_bottom = -40.0
-	var occupy_left_btn := Button.new()
-	occupy_left_btn.toggle_mode = true
-	occupy_left_btn.text = "占用左下角"
-	occupy_left_btn.tooltip_text = "开启：左面板向下延伸占用左下角；关闭：左面板止于底部面板上缘（左下角露出地图）"
-	occupy_left_btn.button_pressed = _left_occupy_corner
-	# 必须用 toggled 信号：pressed 无参数，而回调需要 (on, side)，点击会因参数不足报错不执行
-	occupy_left_btn.toggled.connect(_on_occupy_corner_toggled.bind("left"))
-	# PanelContainer 多子项会重叠布局——按钮与滚动区装入同一 VBox
-	var left_col := VBoxContainer.new()
-	left_col.add_theme_constant_override("separation", 4)
-	left.add_child(left_col)
-	left_col.add_child(occupy_left_btn)
+	# 面板容器/占角按钮/布局由 PanelSystem 提供，这里只填内容
 	var left_scroll := ScrollContainer.new()
 	left_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	left_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	left_col.add_child(left_scroll)
+	panel_system.left_content.add_child(left_scroll)
 	var left_box := VBoxContainer.new()
 	left_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	left_box.add_theme_constant_override("separation", 8)
@@ -1284,9 +1052,7 @@ func _build_left_panel() -> void:
 
 	left_box.add_child(_hint_label(
 		"操作说明\n\n滚轮：缩放\n中键拖拽：平移\n右键拖拽：旋转\n左键：按当前工具操作（点击地图聚焦）\nEnter/双击：结束多边形\nDelete：删除选中\nCtrl+S：保存\nCtrl+Z / Ctrl+Shift+Z：撤销 / 重做\nEsc：回到选择工具"))
-	_main_panel.add_child(left)
-	_left_panel = left
-
+		
 
 ## 全部弹窗（只建一次，不随面板重建；主题引用 _ui_theme，缩放即时生效）
 ## 模板/标定/重命名/删除确认弹窗（只建一次，不随面板重建）
@@ -1397,52 +1163,26 @@ func _make_map_spin(min_v: float, max_v: float, step_v: float) -> SpinBox:
 
 
 func _build_right_panel() -> void:
-	var right := PanelContainer.new()
-	right.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE)
-	right.offset_top = 56.0
-	right.offset_left = -_panel_right_width
-	right.offset_bottom = -40.0
-	var occupy_right_btn := Button.new()
-	occupy_right_btn.toggle_mode = true
-	occupy_right_btn.text = "占用右下角"
-	occupy_right_btn.tooltip_text = "开启：右面板向下延伸占用右下角；关闭：右面板止于底部面板上缘（右下角露出地图）"
-	occupy_right_btn.button_pressed = _right_occupy_corner
-	occupy_right_btn.toggled.connect(_on_occupy_corner_toggled.bind("right"))
-	var right_col := VBoxContainer.new()
-	right_col.add_theme_constant_override("separation", 4)
-	right.add_child(right_col)
-	right_col.add_child(occupy_right_btn)
+	# 面板容器/占角按钮/布局由 PanelSystem 提供，这里只填内容
 	var right_scroll := ScrollContainer.new()
 	right_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	right_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	right_col.add_child(right_scroll)
+	panel_system.right_content.add_child(right_scroll)
 	_inspector_box = VBoxContainer.new()
 	_inspector_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_inspector_box.add_theme_constant_override("separation", 6)
 	right_scroll.add_child(_inspector_box)
-	_main_panel.add_child(right)
-	_right_panel = right
-
+		
 
 func _build_statusbar() -> void:
-	# 注意：不能用 PRESET_BOTTOM_WIDE 预设 + 之后设 min_size——
-	# 底边锚定控件被 min_size 撑高时会向下生长到窗口外（实测），
-	# 必须显式给 offset_top 让它向上展开
 	var bottom := PanelContainer.new()
-	bottom.anchor_left = 0.0
-	bottom.anchor_top = 1.0
-	bottom.anchor_right = 1.0
-	bottom.anchor_bottom = 1.0
-	bottom.offset_left = 0.0
-	bottom.offset_right = 0.0
-	bottom.offset_top = -32.0
-	bottom.offset_bottom = 0.0
+	bottom.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	panel_system.status_bar.add_child(bottom)
 	_status_label = Label.new()
 	_status_label.text = "M3：多维度/多地图 + 跳转组件（切回主菜单时自动保存）"
 	_status_label.modulate = Color(1.0, 1.0, 1.0, 0.85)
 	bottom.add_child(_status_label)
-	_ui_root.add_child(bottom)
-
+	
 
 func _hint_label(text: String) -> Label:
 	var label := Label.new()
@@ -2229,18 +1969,12 @@ func _set_preview_mode(on: bool) -> void:
 	preview_mode = on
 	_mode_btn.set_pressed_no_signal(on)
 	_mode_btn.text = "编辑" if on else "预览"
-	if on:
-		_left_collapsed_before = _left_collapsed
-		_left_collapsed = true  # 预览下左面板始终收起
-	else:
-		_left_collapsed = _left_collapsed_before
-	_layout_panel_handles()  # 收起态/把手/toggle 显隐统一由布局函数管理
+	panel_system.set_preview(on)  # 预览下左子面板强制收起，退出恢复
 	camera.set_left_pan(false)
 	_cancel_tool_progress()
 	_clear_selection()
 	_legend_list_active = false
 	_rebuild_bottom_panel()
-	_layout_bottom_panel()
 	if on:
 		_set_status("预览模式：滚轮缩放 / 左键或中键拖拽 / 右键旋转 / 点击绿色跳转标记导航（Esc 返回编辑）")
 	else:
@@ -3141,17 +2875,14 @@ func _fly_camera_to(world_pos: Vector2) -> void:
 ## 含 zoom 与视图旋转）。跳转目标会被放在该可见区域的中心，而不是被
 ## 左右面板/底部面板压住的屏幕中心。
 func _visible_center_offset_world() -> Vector2:
+	# 可见区由 PanelSystem 统一给出（顶部导航栏下缘 / 左右子面板边界 /
+	# 底部子面板上缘 / 状态栏上缘围成）
 	var vp := get_viewport().get_visible_rect().size
-	var x0 := 0.0 if _left_collapsed else _left_panel_width_eff()
-	var x1 := vp.x if _right_collapsed else vp.x - _right_panel_width_eff()
-	var y0 := 56.0  # 顶栏下缘
-	var y1 := vp.y - 32.0 - (0.0 if _bottom_collapsed else _bottom_h)
-	if x1 - x0 <= 1.0 or y1 - y0 <= 1.0:
+	var rect := panel_system.visible_rect()
+	if rect.size.x <= 1.0 or rect.size.y <= 1.0:
 		return Vector2.ZERO  # 可见区退化（面板几乎占满），不补偿
-	var rect_center := Vector2((x0 + x1) * 0.5, (y0 + y1) * 0.5)
-	var d_screen := vp * 0.5 - rect_center
+	var d_screen := vp * 0.5 - rect.get_center()
 	return (d_screen / camera.zoom).rotated(camera.rotation)
-
 
 func _find_dim_by_id(dim_id: String) -> Dictionary:
 	for d: Dictionary in project_data.get("dimensions", []):
@@ -4364,15 +4095,12 @@ func _region_layer() -> RegionLayer:
 # ---------- 底部面板（图文/图例区域，可折叠、可分区调宽） ----------
 
 func _build_bottom_panel() -> void:
-	_bottom_panel = PanelContainer.new()
-	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 4)
-
+	var v := panel_system.bottom_content  # PanelSystem 提供容器与折叠/高度机制
 	_bottom_header = HBoxContainer.new()
 	_bottom_header.add_theme_constant_override("separation", 6)
 	_bottom_collapse_btn = Button.new()
 	_bottom_collapse_btn.focus_mode = Control.FOCUS_NONE
-	_bottom_collapse_btn.pressed.connect(_on_bottom_collapse_toggled)
+	_bottom_collapse_btn.pressed.connect(panel_system.toggle_bottom)
 	_bottom_header.add_child(_bottom_collapse_btn)
 	_bottom_add_text_region_btn = Button.new()
 	_bottom_add_text_region_btn.text = "+ 图文区域"
@@ -4398,50 +4126,7 @@ func _build_bottom_panel() -> void:
 	_bottom_regions_box.add_theme_constant_override("separation", 4)
 	_bottom_regions_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	v.add_child(_bottom_regions_box)
-
-	_bottom_panel.add_child(v)
-	_main_panel.add_child(_bottom_panel)
-	_bottom_resize_handle = ColorRect.new()
-	_bottom_resize_handle.color = Color(1.0, 1.0, 1.0, 0.12)
-	_bottom_resize_handle.mouse_default_cursor_shape = Control.CURSOR_VSIZE
-	_bottom_resize_handle.gui_input.connect(_on_bottom_resize_input)
-	_main_panel.add_child(_bottom_resize_handle)
-	_bottom_collapsed = bool(Store.get_editor_setting("bottom_panel_collapsed", false))
 	_rebuild_bottom_panel()
-
-
-func _on_bottom_collapse_toggled() -> void:
-	_bottom_collapsed = not _bottom_collapsed
-	Store.set_editor_setting("bottom_panel_collapsed", _bottom_collapsed)
-	_rebuild_bottom_panel()
-	_layout_bottom_panel()
-
-
-## 底部面板布局：贴在状态栏上方；编辑模式避让左右面板，预览全宽
-func _layout_bottom_panel() -> void:
-	if _bottom_panel == null:
-		return
-	var h := BOTTOM_H_COLLAPSED if _bottom_collapsed else _bottom_h
-	_bottom_panel.anchor_left = 0.0
-	_bottom_panel.anchor_top = 1.0
-	_bottom_panel.anchor_right = 1.0
-	_bottom_panel.anchor_bottom = 1.0
-	# 边界与侧面板右/左边界严格同一条边（同一来源，含 min 宽撑大的实际值），
-	# 不随占角开关变化——占角开关只控制侧面板是否向下延伸，不改变这条边的 x。
-	# 侧面板收起时下面板占全宽
-	var left_w := 0.0 if _left_collapsed else _left_panel_width_eff()
-	var right_w := 0.0 if _right_collapsed else _right_panel_width_eff()
-	_bottom_panel.offset_left = left_w
-	_bottom_panel.offset_right = -right_w
-	_bottom_panel.offset_bottom = -32.0
-	_bottom_panel.offset_top = -32.0 - h
-	# 高度拖拽条贴面板上缘（折叠时隐藏；预览下也可调高度）
-	if _bottom_resize_handle != null and is_instance_valid(_bottom_resize_handle):
-		_bottom_resize_handle.visible = not _bottom_collapsed
-		_bottom_resize_handle.position = Vector2(_bottom_panel.position.x, _bottom_panel.position.y - 3.0)
-		_bottom_resize_handle.size = Vector2(_bottom_panel.size.x, 6.0)
-
-
 func _bottom_regions_data() -> Array:
 	var map_data := _current_map_data()
 	if map_data.is_empty():
@@ -4503,27 +4188,27 @@ func _bottom_region_by_id(region_id: String) -> Dictionary:
 
 
 func _bottom_regions_avail(region_count: int = -1) -> float:
-	# 区域行可用内容宽：与 _layout_bottom_panel 的边界公式一致（同一条边，
-	# 含收起侧不占宽）。稳定来源，禁止用 regions_box.size.x（正反馈加宽）
+	# 区域行可用内容宽：由 PanelSystem 的底部子面板左右内缩给出（占角开的一侧
+	# 让给侧面板，占角关/收起的一侧不占宽）。稳定来源，禁止用 regions_box.size.x
+	# （会形成正反馈加宽）
 	var n := region_count if region_count >= 0 else _bottom_regions_data().size()
 	var vp_w: float = get_viewport().get_visible_rect().size.x
-	var left_w := 0.0 if _left_collapsed else _left_panel_width_eff()
-	var right_w := 0.0 if _right_collapsed else _right_panel_width_eff()
-	var panel_w: float = maxf(vp_w - left_w - right_w, 200.0)
+	var panel_w: float = maxf(vp_w - panel_system.bottom_left_inset()
+		- panel_system.bottom_right_inset(), 200.0)
 	return maxf(panel_w - 40.0 - 6.0 * float(n - 1), 200.0)
 
 
 func _rebuild_bottom_panel() -> void:
-	if _bottom_panel == null:
+	if panel_system.bottom_panel == null:
 		return
-	_bottom_collapse_btn.text = "▸ 展开底部面板" if _bottom_collapsed else "▾ 收起底部面板"
-	var edit_visible: bool = not preview_mode and not _bottom_collapsed
+	_bottom_collapse_btn.text = "▸ 展开底部面板" if panel_system.bottom_collapsed else "▾ 收起底部面板"
+	var edit_visible: bool = not preview_mode and not panel_system.bottom_collapsed
 	_bottom_add_text_region_btn.visible = edit_visible
 	_bottom_add_legend_btn.visible = edit_visible
 	for c in _bottom_regions_box.get_children():
 		_bottom_regions_box.remove_child(c)
 		c.queue_free()
-	if _bottom_collapsed:
+	if panel_system.bottom_collapsed:
 		return
 	var regions: Array = _bottom_regions_data()
 	if regions.is_empty():
@@ -4532,9 +4217,9 @@ func _rebuild_bottom_panel() -> void:
 		empty.modulate = Color(1, 1, 1, 0.5)
 		_bottom_regions_box.add_child(empty)
 		return
-	# avail 必须用稳定来源（与 _layout_bottom_panel 的边界公式完全一致，含收起侧
-	# 不占宽）。用 regions_box.size.x 会形成正反馈：区域 min 宽总和 = avail + 分隔
-	# 条/间距 > avail → 撑大面板 → 下次 rebuild 用更大的 size → 每次点击/重建加宽
+	# avail 必须用稳定来源（PanelSystem 底部子面板内缩）。用 regions_box.size.x
+	# 会形成正反馈：区域 min 宽总和 = avail + 分隔条/间距 > avail → 撑大面板 →
+	# 下次 rebuild 用更大的 size → 每次点击/重建加宽
 	var avail: float = _bottom_regions_avail(regions.size())
 	var total_ratio := 0.0
 	for r: Dictionary in regions:
@@ -5319,11 +5004,11 @@ func _on_legend_item_clicked(owner_map_id: String, item: Dictionary) -> void:
 	_legend_list_active = true
 	_legend_list_map_id = owner_map_id
 	_legend_list_icon = String(item.get("icon_path", ""))
-	if _right_collapsed:
+	if panel_system.right_collapsed:
 		_preview_right_was_collapsed = true
-		_right_collapsed = false
-		_layout_panel_handles()
-	_layout_bottom_panel()
+		panel_system.right_collapsed = false
+		panel_system.refresh()
+	panel_system.refresh()
 	_rebuild_inspector()
 
 
@@ -5391,9 +5076,9 @@ func _on_legend_list_close() -> void:
 	_legend_list_active = false
 	if _preview_right_was_collapsed:
 		_preview_right_was_collapsed = false
-		_right_collapsed = true  # 恢复点击图例前的收起状态
-	_layout_panel_handles()
-	_layout_bottom_panel()
+		panel_system.right_collapsed = true  # 恢复点击图例前的收起状态
+	panel_system.refresh()
+	panel_system.refresh()
 
 
 func _goto_legend_component(map_id: String, comp_id: String) -> void:

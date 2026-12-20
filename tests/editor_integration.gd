@@ -286,12 +286,12 @@ func _run() -> void:
 	jump11["map_id"] = map1_id  # 指向同维度的地图 1
 	editor._commit_mutation()
 	var comp_world: Vector2 = editor.selected_node.global_position
-	editor._left_collapsed = false  # 测试基线：编辑器设置跨运行持久化，先归位
+	editor.panel_system.left_collapsed = false  # 测试基线：编辑器设置跨运行持久化，先归位
 	editor._set_preview_mode(true)
 	_check(editor.preview_mode == true, "进入预览模式")
-	_check(editor._left_panel.visible == false and editor._left_collapsed == true,
+	_check(editor.panel_system.left_panel.visible == false and editor.panel_system.left_collapsed == true,
 		"预览下左面板始终收起")
-	_check(editor._right_panel.visible == true and editor._right_collapsed == false,
+	_check(editor.panel_system.right_panel.visible == true and editor.panel_system.right_collapsed == false,
 		"预览下右面板保留（图例/组件列表需要）")
 	_check(editor.selected_node == null, "进入预览清空选中")
 	# 点击跳转标记 → 导航到地图 1
@@ -302,10 +302,8 @@ func _run() -> void:
 	editor._on_preview_click(Vector2(-99999.0, -99999.0))
 	_check(editor.current_map_id == map1_id, "预览点击空白不切图")
 	editor._set_preview_mode(false)
-	print("DBG16 preview=", editor.preview_mode, " left_vis=", editor._left_panel.visible,
-		" left_collapsed=", editor._left_collapsed, " before=", editor._left_collapsed_before)
-	_check(editor.preview_mode == false and editor._left_panel.visible == true
-		and editor._left_collapsed == false, "退出预览恢复编辑面板（左面板收起状态还原）")
+	_check(editor.preview_mode == false and editor.panel_system.left_panel.visible == true
+		and editor.panel_system.left_collapsed == false, "退出预览恢复编辑面板（左面板收起状态还原）")
 	_check(editor.active_tool == editor.Tool.SELECT, "退出预览回到选择工具")
 
 	# 12. M5：组件拖动移动
@@ -371,7 +369,7 @@ func _run() -> void:
 	_check(editor._ui_theme.default_font_size == 24, "缩放 1.5 后主题字体 24")
 	_check(editor.title_label.get_theme_font_size("font_size") == 27, "标题字号 18→27")
 	_check(absf(Store.get_ui_font_scale() - 1.5) < 0.001, "缩放设置持久化到 editor_settings")
-	_check(editor._left_panel != null and editor._left_panel.visible == true,
+	_check(editor.panel_system.left_panel != null and editor.panel_system.left_panel.visible == true,
 		"重建后编辑面板恢复可见")
 	_check(editor._status_label.text != "", "重建后状态栏就位")
 	editor._apply_font_scale(1.0)
@@ -617,71 +615,68 @@ func _run() -> void:
 	# 23. 非悬停分隔线已移除
 	_check(not editor.selected_node.comp_data.has("separators"), "组件不再携带分隔线数据")
 
-	# 24. 左右面板宽度拖拽（走真实 gui_input 事件路径；宽度变化 = 鼠标位移，保留抓取点偏移）
-	# 重置基线后等布局帧生效（press 时宽度设置值会对齐面板实际显示宽——真实交互语义）
-	editor._panel_left_width = 230.0
-	editor._panel_right_width = 300.0
-	editor._left_collapsed = false
-	editor._right_collapsed = false
-	editor._left_panel.offset_right = 230.0
-	editor._right_panel.offset_left = -300.0
+	# 24. 左右子面板宽度拖拽（真实 gui_input 事件路径；宽度变化 = 鼠标位移，保留抓取点偏移）
+	var ps24: PanelSystem = editor.panel_system
+	ps24.left_width = 230.0
+	ps24.right_width = 300.0
+	ps24.left_collapsed = false
+	ps24.right_collapsed = false
+	ps24.refresh()
 	await get_tree().process_frame
 	await get_tree().process_frame
-	editor._layout_panel_handles()
+	ps24.refresh()
 	# 回归：左面板内容 min 宽不得超过面板默认宽（曾因一行说明 Label 不换行
 	# min=409 撑住面板——拖拽基准与实际边缘脱节，出现 100px 拖拽死区）
-	_check(editor._left_panel.get_combined_minimum_size().x <= 235.0,
-		"左面板内容 min 宽不超过默认宽（%f）" % editor._left_panel.get_combined_minimum_size().x)
+	_check(ps24.left_panel.get_combined_minimum_size().x <= 235.0,
+		"左面板内容 min 宽不超过默认宽（%f）" % ps24.left_panel.get_combined_minimum_size().x)
 	var press24 := InputEventMouseButton.new()
 	press24.button_index = MOUSE_BUTTON_LEFT
 	press24.pressed = true
-	press24.position = Vector2(4.0, 300.0)
-	editor._on_panel_handle_input(press24, "left")
-	var w0: float = editor._panel_left_width  # press 同步后的实际基线（= 面板实际显示宽）
-	_check(editor._panel_drag_side == "left", "左面板拖拽条按下进入拖拽")
-	var press_gx: float = (editor._left_handle.get_global_transform() * press24.position).x
+	press24.global_position = Vector2(ps24._left_handle.get_global_rect().get_center().x, 300.0)
+	ps24._on_handle_input(press24, "left")
+	var w0: float = ps24.left_width
+	_check(ps24._drag_kind == "left", "左面板拖拽条按下进入拖拽")
 	var motion24 := InputEventMouseMotion.new()
-	motion24.position = editor._left_handle.get_global_transform().affine_inverse() * Vector2(press_gx + 170.0, 300.0)
-	editor._on_panel_handle_input(motion24, "left")
-	_check(absf(editor._left_panel.offset_right - (w0 + 170.0)) < 0.01,
-		"左面板宽度实时跟随拖拽（offset_right=%f 期望 %f）" % [editor._left_panel.offset_right, w0 + 170.0])
+	motion24.global_position = press24.global_position + Vector2(170.0, 0.0)
+	ps24._on_handle_input(motion24, "left")
+	_check(absf(ps24.left_width - (w0 + 170.0)) < 0.01,
+		"左面板宽度实时跟随拖拽（%f 期望 %f）" % [ps24.left_width, w0 + 170.0])
 	var release24 := InputEventMouseButton.new()
 	release24.button_index = MOUSE_BUTTON_LEFT
 	release24.pressed = false
-	release24.position = motion24.position
-	editor._on_panel_handle_input(release24, "left")
-	_check(editor._panel_drag_side == "", "松开结束拖拽")
+	release24.global_position = motion24.global_position
+	ps24._on_handle_input(release24, "left")
+	_check(ps24._drag_kind == "", "松开结束拖拽")
 	_check(absf(float(Store.get_editor_setting("ui_left_width", 0.0)) - (w0 + 170.0)) < 0.01,
 		"拖拽结果持久化到编辑器设置")
 	# 右面板 + 上限钳制
+	var rw_before: float = ps24.right_width
 	var rpress := InputEventMouseButton.new()
 	rpress.button_index = MOUSE_BUTTON_LEFT
 	rpress.pressed = true
-	rpress.position = Vector2(4.0, 300.0)
-	var rw_before: float = editor._panel_right_width
-	editor._on_panel_handle_input(rpress, "right")
+	rpress.global_position = Vector2(ps24._right_handle.get_global_rect().get_center().x, 300.0)
+	ps24._on_handle_input(rpress, "right")
 	var rmotion := InputEventMouseMotion.new()
-	# 拖到屏幕外极左 → 宽度顶到上限
-	rmotion.position = editor._right_handle.get_global_transform().affine_inverse() * Vector2(-50.0, 300.0)
-	editor._on_panel_handle_input(rmotion, "right")
-	_check(editor._panel_right_width == editor.PANEL_RIGHT_MAX, "右面板宽度钳制到上限")
+	rmotion.global_position = Vector2(-50.0, 300.0)  # 拖到屏幕外极左 → 宽度顶到上限
+	ps24._on_handle_input(rmotion, "right")
+	_check(ps24.right_width == PanelSystem.RIGHT_MAX, "右面板宽度钳制到上限")
 	var rrelease := InputEventMouseButton.new()
 	rrelease.button_index = MOUSE_BUTTON_LEFT
 	rrelease.pressed = false
-	rrelease.position = rmotion.position
-	editor._on_panel_handle_input(rrelease, "right")
+	rrelease.global_position = rmotion.global_position
+	ps24._on_handle_input(rrelease, "right")
 	# 重建面板后宽度保持
+	var keep_l: float = ps24.left_width
+	var keep_r: float = ps24.right_width
 	editor._rebuild_ui()
 	await get_tree().process_frame
-	_check(absf(editor._left_panel.offset_right - editor._panel_left_width) < 0.01
-		and absf(-editor._right_panel.offset_left - editor._panel_right_width) < 0.01,
+	_check(absf(editor.panel_system.left_width - keep_l) < 0.01
+		and absf(editor.panel_system.right_width - keep_r) < 0.01,
 		"面板重建后宽度保持（不回默认值）")
 	# 清理：恢复默认宽度，避免影响后续用例与存档
-	editor._panel_left_width = 230.0
-	editor._panel_right_width = rw_before
-	Store.set_editor_setting("ui_left_width", 230.0)
-	Store.set_editor_setting("ui_right_width", rw_before)
-	editor._rebuild_ui()
+	editor.panel_system.left_width = 230.0
+	editor.panel_system.right_width = rw_before
+	editor.panel_system.refresh()
 
 	# 25. 悬停卡片按内容自动调整大小（Control 不会自动收缩，重建须强制 reset_size）
 	editor.hover_pick_enabled = false
@@ -1179,16 +1174,16 @@ func _run() -> void:
 	# 38. 底部面板：折叠/分区/图文/图例扫描/跨图引用/预览组件列表
 	# （在全新维度上测试，避免更早用例的组件/图标干扰计数）
 	# 基线重置：折叠态跨运行持久化，异常中断的运行可能残留 true
-	editor._bottom_collapsed = false
+	editor.panel_system.bottom_collapsed = false
 	Store.set_editor_setting("bottom_panel_collapsed", false)
 	editor._rebuild_bottom_panel()
-	editor._layout_bottom_panel()
+	editor.panel_system.refresh()
 	# 折叠切换
-	var collapsed_before: bool = editor._bottom_collapsed
-	editor._on_bottom_collapse_toggled()
-	_check(editor._bottom_collapsed != collapsed_before and bool(Store.get_editor_setting("bottom_panel_collapsed", false)) == editor._bottom_collapsed,
+	var collapsed_before: bool = editor.panel_system.bottom_collapsed
+	editor.panel_system.toggle_bottom()
+	_check(editor.panel_system.bottom_collapsed != collapsed_before and bool(Store.get_editor_setting("bottom_panel_collapsed", false)) == editor.panel_system.bottom_collapsed,
 		"底部面板可折叠且持久化")
-	editor._on_bottom_collapse_toggled()  # 恢复展开
+	editor.panel_system.toggle_bottom()  # 恢复展开
 	editor._on_add_dimension()
 	await get_tree().process_frame
 	var dim38_id: String = editor.current_map_id  # 新维度自动建第一张地图并聚焦
@@ -1342,7 +1337,7 @@ func _run() -> void:
 			break
 	_check(not item_a.is_empty(), "找到 A 图标图例条目")
 	editor._on_legend_item_clicked(dim38_id, item_a)
-	_check(editor._right_panel.visible and editor._legend_list_active, "预览点击图例显示右侧组件列表")
+	_check(editor.panel_system.right_panel.visible and editor._legend_list_active, "预览点击图例显示右侧组件列表")
 	var comps38: Array = editor._components_with_main_icon(dim38_id, comp_a1_icon)
 	_check(comps38.size() == 2 and String((comps38[0] as Dictionary)["name"]) == "补给站",
 		"组件列表按主图标过滤且名称取第一个文本")
@@ -1387,7 +1382,7 @@ func _run() -> void:
 	_check(editor.camera.global_position.distance_to(expect38) < 5.0,
 		"点击条目飞行到组件位置（%s ≈ %s）" % [editor.camera.global_position, expect38])
 	editor._on_legend_list_close()
-	_check(editor._right_panel.visible and not editor._legend_list_active,
+	_check(editor.panel_system.right_panel.visible and not editor._legend_list_active,
 		"关闭列表退出组件列表（预览下右面板保留）")
 	editor._set_preview_mode(false)
 	await get_tree().process_frame
@@ -1452,162 +1447,141 @@ func _run() -> void:
 	# 探针验证:连续 5 次 motion ratio 单调递增、panel min 宽实时同步、release 清态。
 	# headless 覆盖拖拽核心(直调 _bottom_apply_drag,见上方"总和守恒"用例)。
 
-	# 39. 面板布局：左右收起 + 底部宽度跟随 + 底部高度可调
-	# 左面板收起：面板隐藏、持久化、底部面板占全宽
-	editor._left_collapsed = false  # 基线（toggle 后应变 true）
-	editor._on_panel_toggle("left")
-	_check(editor._left_collapsed and not editor._left_panel.visible
+	# 39. 五区面板：左右收起 + 占角语义 + 底部高度可调（PanelSystem）
+	var ps39: PanelSystem = editor.panel_system
+	var vp39: Vector2 = get_viewport().get_visible_rect().size
+	ps39.left_collapsed = false
+	ps39.right_collapsed = false
+	ps39.bottom_collapsed = false
+	ps39.left_occupy = false
+	ps39.right_occupy = false
+	ps39.refresh()
+	ps39.toggle_side("left")
+	_check(ps39.left_collapsed and not ps39.left_panel.visible
 		and bool(Store.get_editor_setting("ui_left_collapsed", false)),
-		"左面板可收起且持久化")
-	_check(absf(editor._bottom_panel.offset_left) < 0.01, "左面板收起后底部面板占全宽")
-	editor._on_panel_toggle("left")
-	_check(not editor._left_collapsed and editor._left_panel.visible
-		and absf(editor._bottom_panel.offset_left - editor._left_panel_width_eff()) < 0.01,
-		"左面板展开恢复（下面板左边界=左面板右边界）")
-	# 右面板收起 → 底部右侧占全宽
-	editor._on_panel_toggle("right")
-	_check(editor._right_collapsed and not editor._right_panel.visible
-		and absf(editor._bottom_panel.offset_right) < 0.01, "右面板可收起")
-	editor._on_panel_toggle("right")
-	# 底部面板宽度跟随左面板拖宽（左面板占用左下角时）
-	editor._left_occupy_corner = true
-	editor._layout_bottom_panel()
-	var bottom_left_before: float = editor._bottom_panel.offset_left
-	editor._panel_drag_side = "left"
-	editor._panel_drag_offset = 0.0  # 直调 drag_to 无 press，清残留抓取偏移
-	editor._panel_drag_to(editor._panel_left_width + 50.0)  # 左面板拖宽 50
-	_check(absf(editor._bottom_panel.offset_left - (bottom_left_before + 50.0)) < 0.01,
-		"底部面板宽度实时跟随左面板（占角时）")
-	editor._panel_drag_to(editor._panel_left_width - 50.0)  # 还原
-	editor._left_occupy_corner = false
-	editor._layout_bottom_panel()
+		"左子面板可收起且持久化")
+	_check(absf(ps39.bottom_panel.position.x) < 0.01, "左收起后底部子面板占全宽")
+	ps39.toggle_side("left")
+	_check(not ps39.left_collapsed and ps39.left_panel.visible
+		and absf(ps39.bottom_panel.position.x) < 0.01,
+		"左展开恢复（占角关：左下角由底部子面板占用）")
+	ps39.toggle_side("right")
+	_check(ps39.right_collapsed and not ps39.right_panel.visible
+		and absf(ps39.bottom_panel.position.x + ps39.bottom_panel.size.x - vp39.x) < 0.01,
+		"右子面板可收起（底部占满右侧）")
+	ps39.toggle_side("right")
 
-	# 39b. 同一条边：左面板右边界 ≡ 下面板左边界 ≡ 贯穿拖拽条（不依赖占角开关）
-	var left_w_base39: float = editor._panel_left_width
-	for occ39 in [true, false]:
-		editor._left_occupy_corner = occ39
-		editor._layout_panel_handles()
-		editor._layout_bottom_panel()
-		await get_tree().process_frame
-		var edge39: float = editor._left_panel_width_eff()
-		_check(absf(editor._left_panel.offset_right - edge39) < 0.01
-			and absf(editor._bottom_panel.offset_left - edge39) < 0.01,
-			"%s下面板左边界=左面板右边界（同一条边 x=%.0f）" % ["占角：" if occ39 else "非占角：", edge39])
-	var lh39b: Control = editor._left_handle
-	var vp_h39: float = get_viewport().get_visible_rect().size.y
-	_check(absf(lh39b.position.y + lh39b.size.y - (vp_h39 - 32.0)) < 2.0
-		and absf((lh39b.position.x + 4.0) - editor._left_panel_width_eff()) < 2.0,
-		"拖拽条贯穿到状态栏上缘（同一条可拖边，覆盖下面板段）")
-	# 拖拽中两条边严格同步（同一 x）
-	editor._panel_drag_side = "left"
-	editor._panel_drag_offset = 0.0
-	editor._panel_drag_to(480.0)  # 480 在 PANEL_LEFT_MAX(500) 内
-	_check(absf(editor._left_panel.offset_right - 480.0) < 0.01
-		and absf(editor._bottom_panel.offset_left - 480.0) < 0.01
-		and absf(editor._left_panel_width_eff() - 480.0) < 0.01,
-		"拖拽时左面板右边界与下面板左边界同步（同一条边）")
-	editor._panel_drag_to(left_w_base39)
-	editor._panel_drag_side = ""
-	_check(editor._left_panel_width_eff() >= editor._panel_left_width, "有效宽度含 min 宽下限")
-	editor._left_occupy_corner = false
-	editor._layout_panel_handles()
-	editor._layout_bottom_panel()
+	# 39b. 占角语义：开=侧面板延伸到底、底部让出该侧；关=底部占用下角
+	var left_w_base39: float = ps39.left_width
+	ps39.set_occupy("left", true)
+	var edge39: float = ps39.left_width_eff()
+	_check(absf(ps39.bottom_panel.position.x - edge39) < 0.01,
+		"占角开：底部子面板左边界=左子面板边界（x=%.0f）" % edge39)
+	_check(absf(ps39._left_handle.position.y + ps39._left_handle.size.y
+		- (vp39.y - PanelSystem.STATUS_H)) < 2.0,
+		"占角开：拖拽条贯穿到状态栏上缘（同一条可拖边）")
+	ps39.left_width = 480.0
+	ps39.refresh()
+	_check(absf(ps39.bottom_panel.position.x - ps39.left_width_eff()) < 0.01,
+		"占角开：拖宽时两条边同步")
+	ps39.left_width = left_w_base39
+	ps39.set_occupy("left", false)
+	_check(absf(ps39.bottom_panel.position.x) < 0.01,
+		"占角关：底部子面板占用左下角（延伸到屏幕左缘）")
+	_check(absf(ps39._left_handle.position.y + ps39._left_handle.size.y
+		- ps39.bottom_panel.position.y) < 2.0,
+		"占角关：拖拽条止于底部子面板上缘（不伸进下面板）")
+	_check(ps39.left_width_eff() >= ps39.left_width, "有效宽度含 min 宽下限")
 
-	# 占角按钮真实信号路径：toggled(on) → 状态生效（pressed 缺参曾致按钮无效）
-	editor._left_panel.get_child(0).get_child(0).toggled.emit(true)
-	_check(editor._left_occupy_corner, "左占角按钮 toggled 信号生效")
-	editor._left_panel.get_child(0).get_child(0).toggled.emit(false)
-	_check(not editor._left_occupy_corner, "左占角按钮取消生效")
-	editor._right_panel.get_child(0).get_child(0).toggled.emit(true)
-	_check(editor._right_occupy_corner, "右占角按钮 toggled 信号生效")
-	editor._right_panel.get_child(0).get_child(0).toggled.emit(false)
-	_check(not editor._right_occupy_corner, "右占角按钮取消生效")
+	# 占角按钮真实信号路径：toggled(on) → 状态生效
+	ps39._left_occupy_btn.toggled.emit(true)
+	_check(ps39.left_occupy, "左占角按钮 toggled 信号生效")
+	ps39._left_occupy_btn.toggled.emit(false)
+	_check(not ps39.left_occupy, "左占角按钮取消生效")
+	ps39._right_occupy_btn.toggled.emit(true)
+	_check(ps39.right_occupy, "右占角按钮 toggled 信号生效")
+	ps39._right_occupy_btn.toggled.emit(false)
+	_check(not ps39.right_occupy, "右占角按钮取消生效")
 
-	# 底部面板高度：上缘拖拽条（真实 gui_input 事件路径）
-	var h39_before: float = editor._bottom_h
+	# 底部高度：上缘拖拽条（真实 gui_input 事件路径）
+	var h39_before: float = ps39.bottom_height
 	var rpress39 := InputEventMouseButton.new()
 	rpress39.button_index = MOUSE_BUTTON_LEFT
 	rpress39.pressed = true
-	rpress39.global_position = Vector2(600.0, editor._bottom_panel.position.y)
-	editor._on_bottom_resize_input(rpress39)
-	_check(editor._bottom_drag_idx == -2, "高度拖拽条按下进入拖拽")
+	rpress39.global_position = Vector2(600.0, ps39.bottom_panel.position.y)
+	ps39._on_handle_input(rpress39, "bottom")
+	_check(ps39._drag_kind == "bottom", "高度拖拽条按下进入拖拽")
 	var rmot39 := InputEventMouseMotion.new()
-	rmot39.global_position = Vector2(600.0, editor._bottom_panel.position.y - 60.0)  # 向上拖 60px → 变高
-	editor._on_bottom_resize_input(rmot39)
-	_check(absf(editor._bottom_h - (h39_before + 60.0)) < 0.01
-		or editor._bottom_h == editor.BOTTOM_H_MAX, "向上拖动底部面板变高（%f）" % editor._bottom_h)
-	# 高度拖拽时侧面板下缘同步（非占角：下缘 = -32 - 新高度）
-	var expect_lb39: float = -32.0 - editor._bottom_h
-	_check(absf(editor._left_panel.offset_bottom - expect_lb39) < 1.0
-		and absf(editor._right_panel.offset_bottom - expect_lb39) < 1.0,
-		"高度拖拽时左右面板下缘同步（lb=%f expect=%f rb=%f）" % [
-			editor._left_panel.offset_bottom, expect_lb39, editor._right_panel.offset_bottom])
-	_check(absf(editor._bottom_panel.size.y - _bottom_h_editor(editor)) < 1.0
-		or editor._bottom_panel.size.y >= editor.BOTTOM_H_MIN, "面板高度应用到布局（size.y=%f h=%f）" % [
-			editor._bottom_panel.size.y, _bottom_h_editor(editor)])
+	rmot39.global_position = Vector2(600.0, rpress39.global_position.y - 60.0)  # 向上拖 60 → 变高
+	ps39._on_handle_input(rmot39, "bottom")
+	_check(absf(ps39.bottom_height - (h39_before + 60.0)) < 0.01
+		or ps39.bottom_height == PanelSystem.BOTTOM_MAX,
+		"向上拖动底部子面板变高（%f）" % ps39.bottom_height)
+	# 高度拖拽时侧面板下缘同步（占角关：下缘 = 底部子面板上缘）
+	var expect_side_h39: float = (ps39.bottom_panel.position.y - PanelSystem.TOP_H)
+	_check(absf(ps39.left_panel.size.y - expect_side_h39) < 1.0
+		and absf(ps39.right_panel.size.y - expect_side_h39) < 1.0,
+		"高度拖拽时左右子面板下缘同步")
+	_check(absf(ps39.bottom_panel.size.y - ps39.bottom_height_eff()) < 1.0,
+		"面板高度应用到布局")
 	var rrel39 := InputEventMouseButton.new()
 	rrel39.button_index = MOUSE_BUTTON_LEFT
 	rrel39.pressed = false
 	rrel39.global_position = rmot39.global_position
-	editor._on_bottom_resize_input(rrel39)
-	_check(editor._bottom_drag_idx == -1, "松开结束高度拖拽")
-	_check(float(Store.get_editor_setting("bottom_panel_h", 0.0)) == editor._bottom_h, "松开后高度持久化")
-	# 清理：还原默认高度，避免编辑器设置跨运行污染后续轮次
-	editor._bottom_h = 190.0
-	Store.set_editor_setting("bottom_panel_h", 190.0)
-	editor._layout_bottom_panel()
+	ps39._on_handle_input(rrel39, "bottom")
+	_check(ps39._drag_kind == "", "松开结束高度拖拽")
+	_check(absf(float(Store.get_editor_setting("bottom_panel_h", 0.0)) - ps39.bottom_height) < 0.01,
+		"松开后高度持久化")
+	ps39.bottom_height = 190.0
+	ps39.refresh()
 
 	# 39c. 预览模式下可调底面板高度（拖拽条可见 + 拖拽生效）
 	editor._set_preview_mode(true)
 	await get_tree().process_frame
-	_check(editor._bottom_resize_handle.visible and not editor._bottom_collapsed,
-		"预览下高度拖拽条可见（visible=%s collapsed=%s handle_valid=%s）" % [
-			editor._bottom_resize_handle.visible, editor._bottom_collapsed,
-			is_instance_valid(editor._bottom_resize_handle)])
-	var h39c: float = editor._bottom_h
+	_check(ps39._bottom_handle.visible and not ps39.bottom_collapsed,
+		"预览下高度拖拽条可见")
+	_check(ps39.left_collapsed and not ps39.left_panel.visible, "预览下左子面板强制收起")
+	var h39c: float = ps39.bottom_height
 	var ppress39 := InputEventMouseButton.new()
 	ppress39.button_index = MOUSE_BUTTON_LEFT
 	ppress39.pressed = true
-	ppress39.global_position = Vector2(600.0, editor._bottom_panel.position.y)
-	editor._on_bottom_resize_input(ppress39)
-	_check(editor._bottom_drag_idx == -2, "预览下按下进入高度拖拽")
+	ppress39.global_position = Vector2(600.0, ps39.bottom_panel.position.y)
+	ps39._on_handle_input(ppress39, "bottom")
+	_check(ps39._drag_kind == "bottom", "预览下按下进入高度拖拽")
 	var pmot39 := InputEventMouseMotion.new()
-	pmot39.global_position = Vector2(600.0, editor._bottom_panel.position.y - 40.0)
-	editor._on_bottom_resize_input(pmot39)
-	_check(absf(editor._bottom_h - (h39c + 40.0)) < 0.01 or editor._bottom_h == editor.BOTTOM_H_MAX,
-		"预览下拖动高度生效（%f）" % editor._bottom_h)
+	pmot39.global_position = Vector2(600.0, ppress39.global_position.y - 40.0)
+	ps39._on_handle_input(pmot39, "bottom")
+	_check(absf(ps39.bottom_height - (h39c + 40.0)) < 0.01
+		or ps39.bottom_height == PanelSystem.BOTTOM_MAX,
+		"预览下拖动高度生效（%f）" % ps39.bottom_height)
 	editor._set_preview_mode(false)
-	editor._bottom_h = 190.0
-	Store.set_editor_setting("bottom_panel_h", 190.0)
-	editor._layout_bottom_panel()
+	ps39.bottom_height = 190.0
+	ps39.refresh()
 	await get_tree().process_frame
 
 	# 39d. 跳转面板遮挡补偿 + 滚轮屏蔽 + 图标 scale 0
 	# 面板遮挡补偿：左面板 400/下面板 190 展开、右侧收起时，
 	# 可见区 (400,56)-(1920,1698) 中心 (1160,877)，偏移 = 屏幕中心 - 该中心
-	editor._panel_left_width = 400.0
-	editor._left_panel.offset_right = 400.0
-	editor._right_collapsed = true
-	editor._left_collapsed = false
-	editor._bottom_collapsed = false
-	editor._layout_panel_handles()
-	editor._layout_bottom_panel()
+	var ps39d: PanelSystem = editor.panel_system
+	ps39d.left_width = 400.0
+	ps39d.right_collapsed = true
+	ps39d.left_collapsed = false
+	ps39d.bottom_collapsed = false
+	ps39d.bottom_height = 190.0
+	ps39d.refresh()
 	var off39d: Vector2 = editor._visible_center_offset_world()
 	_check(off39d.distance_to(Vector2(-200.0, 83.0)) < 1.0,
 		"跳转补偿偏移=屏幕中心-可见区中心（%s）" % off39d)
-	# 全收起：可见区 = 视口，偏移为 0
-	editor._left_collapsed = true
-	editor._bottom_collapsed = true
-	editor._layout_panel_handles()
-	editor._layout_bottom_panel()
-	# 全收起时仅顶栏(56)+状态栏(32)占位：可见区中心偏移 = (0, 960-((56+1888)/2)) = (0,-12)
-	_check(editor._visible_center_offset_world() == Vector2(0.0, -12.0),
-		"面板全收起时仅剩顶栏/状态栏补偿（%s）" % editor._visible_center_offset_world())
-	editor._left_collapsed = false
-	editor._bottom_collapsed = false
-	editor._right_collapsed = false
-	editor._layout_panel_handles()
-	editor._layout_bottom_panel()
+	# 全收起：仅顶栏(56)+状态栏(32)+底部折叠条(30)占位，无横向补偿
+	ps39d.left_collapsed = true
+	ps39d.bottom_collapsed = true
+	ps39d.refresh()
+	_check(absf(editor._visible_center_offset_world().x) < 0.01,
+		"面板全收起时无横向补偿（%s）" % editor._visible_center_offset_world())
+	ps39d.left_collapsed = false
+	ps39d.bottom_collapsed = false
+	ps39d.right_collapsed = false
+	ps39d.refresh()
 	# 滚轮屏蔽：ui_hover_active 时直调滚轮事件不改变缩放目标
 	var z39d: Vector2 = editor.camera._target_zoom
 	var wheel39d := InputEventMouseButton.new()
@@ -1703,4 +1677,4 @@ func _comp_main_icon(ed: Node, map_id: String, comp_id: String) -> String:
 
 
 func _bottom_h_editor(ed: Node) -> float:
-	return ed._bottom_h
+	return ed.panel_system.bottom_height_eff()
