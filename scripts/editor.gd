@@ -4934,14 +4934,9 @@ func _bottom_item_drag_to_nearest(gy: float, list_box: VBoxContainer, region: Di
 	var item: Dictionary = items[cur_i]
 	items.remove_at(cur_i)
 	items.insert(best_i, item)
-	# row 继承目标位置相邻元素（拖到哪行就归哪行）
-	var neighbor := -1
-	if best_i > 0:
-		neighbor = int((items[best_i - 1] as Dictionary).get("row", 0))
-	elif best_i < items.size() - 1:
-		neighbor = int((items[best_i + 1] as Dictionary).get("row", 0))
-	if neighbor >= 0:
-		item["row"] = neighbor
+	# 只调整顺序，不改 row：行归属保持不变，避免把元素并进相邻元素所在的行
+	# （曾因继承相邻 row 导致多个文本挤到同一行）。显示按"row 变化处换行"，
+	# 顺序即列表顺序。
 	_bottom_item_drag["index"] = best_i
 	list_box.move_child(rows[cur_i], best_i)  # 实时反馈,不重建(重建会丢指针捕获)
 	_rebuild_bottom_panel()  # 底部显示同步

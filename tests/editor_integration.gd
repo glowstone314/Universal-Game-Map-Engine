@@ -1266,18 +1266,17 @@ func _run() -> void:
 	_check(String((region38a["items"][0] as Dictionary).get("type", "")) == "image"
 		and String((region38a["items"][1] as Dictionary).get("type", "")) == "text",
 		"拖拽排序交换条目顺序")
-	_check(int((region38a["items"][0] as Dictionary).get("row", -1)) == 0,
-		"拖拽后 row 继承目标位置相邻行")
-	_check(editor._bottom_regions_box.get_child(0).get_child(0).get_child(0).get_child_count() == 1,
-		"同行元素合并为一个横排行(图片在前)")
+	_check(int((region38a["items"][0] as Dictionary).get("row", -1)) == 1,
+		"拖拽只换序不改行归属（图片仍在其原行，不并入文本所在行）")
+	_check(editor._bottom_regions_box.get_child(0).get_child(0).get_child(0).get_child_count() == 2,
+		"不同行的元素拖拽后仍各占一行（不产生同行合并）")
 	editor._bottom_item_drag = {}
 	fake_list38.queue_free()
-	# 显示层:行内 [图片, 文本]
+	# 显示层:拖拽后数组 [图片(row1), 文本(row0)] → 两行,各自一行
 	var ti_v38: VBoxContainer = (editor._bottom_regions_box.get_child(0).get_child(0)
 		as ScrollContainer).get_child(0) as VBoxContainer
-	var row38h: HBoxContainer = ti_v38.get_child(0) as HBoxContainer
-	var tr38i: TextureRect = row38h.get_child(0) as TextureRect
-	var lbl38i: Label = row38h.get_child(1) as Label
+	var tr38i: TextureRect = (ti_v38.get_child(0) as HBoxContainer).get_child(0) as TextureRect
+	var lbl38i: Label = (ti_v38.get_child(1) as HBoxContainer).get_child(0) as Label
 	_check(absf(tr38i.custom_minimum_size.x - 72.0) < 0.01,
 		"图片缩放显示生效（48*1.5=72）")
 	_check(lbl38i.get_theme_font_size("font_size") == 24
