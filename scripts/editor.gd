@@ -191,6 +191,7 @@ func _ready() -> void:
 	_build_world()
 	_build_ui()
 	_refresh_all()
+	_set_preview_mode(true)  # 打开项目后默认进入预览模式（看图优先，点"编辑"切回）
 
 
 func _exit_tree() -> void:
@@ -1989,8 +1990,14 @@ func _on_preview_click(world_pos: Vector2) -> void:
 	if comp != null:
 		camera.set_left_pan(false)
 		_goto_jump_target(comp.comp_data["jump"])
-	else:
-		camera.set_left_pan(true)
+		return
+	# 预览下点击地图同样切换到该地图（重叠时取视觉最上层）；点空白才授权平移
+	var hit := _pick_map_at(world_pos)
+	if hit != null and hit.map_id() != current_map_id:
+		camera.set_left_pan(false)
+		_focus_map(hit.map_id())
+		return
+	camera.set_left_pan(true)
 
 
 func _pick_jump_component(world_pos: Vector2) -> ComponentNode:

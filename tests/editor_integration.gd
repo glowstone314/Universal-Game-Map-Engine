@@ -40,6 +40,8 @@ func _run() -> void:
 	add_child(editor)
 	await get_tree().process_frame
 	await get_tree().process_frame
+	_check(editor.preview_mode == true, "打开项目后默认为预览模式")
+	editor._set_preview_mode(false)  # 后续用例在编辑模式下进行
 
 	# 1. 地图节点与图层
 	var map_node: MapNode = editor._current_map_node()
@@ -286,7 +288,9 @@ func _run() -> void:
 	jump11["map_id"] = map1_id  # 指向同维度的地图 1
 	editor._commit_mutation()
 	var comp_world: Vector2 = editor.selected_node.global_position
-	editor.panel_system.left_collapsed = false  # 测试基线：编辑器设置跨运行持久化，先归位
+	# 测试基线：收起状态跨运行持久化，先归位
+	editor.panel_system.left_collapsed = false
+	editor.panel_system.right_collapsed = false
 	editor._set_preview_mode(true)
 	_check(editor.preview_mode == true, "进入预览模式")
 	_check(editor.panel_system.left_panel.visible == false and editor.panel_system.left_collapsed == true,
@@ -301,6 +305,16 @@ func _run() -> void:
 	# 点击空白处 → 仅授权平移，不切图
 	editor._on_preview_click(Vector2(-99999.0, -99999.0))
 	_check(editor.current_map_id == map1_id, "预览点击空白不切图")
+	# 预览下点击另一张地图 → 切换到该地图
+	var map2_node11: MapNode = null
+	for n11: MapNode in editor.map_nodes:
+		if n11.map_id() == map2_id:
+			map2_node11 = n11
+			break
+	editor._on_preview_click(map2_node11.to_global(Vector2(100.0, 100.0)))
+	await get_tree().process_frame
+	_check(editor.current_map_id == map2_id, "预览下点击地图 → 切换到该地图")
+	editor._focus_map(map1_id)
 	editor._set_preview_mode(false)
 	_check(editor.preview_mode == false and editor.panel_system.left_panel.visible == true
 		and editor.panel_system.left_collapsed == false, "退出预览恢复编辑面板（左面板收起状态还原）")
