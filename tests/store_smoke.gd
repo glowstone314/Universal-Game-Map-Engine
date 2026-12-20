@@ -144,6 +144,22 @@ func _run() -> void:
 				_ok("导出→导入：组件数据一致，导入生成新项目 id")
 			else:
 				_fail("导入数据不一致 id=%s comps=%d" % [imp_id, (imp_comps as Array).size()])
+			# 回归：导入必须落盘图片资产（曾因 assets/ 父目录未创建而静默失败，
+			# 表现为导入后所有背景图/图标失效）
+			var imp_asset_n := 0
+			var imp_assets := DirAccess.open(store.assets_dir(imp_id))
+			if imp_assets != null:
+				imp_assets.list_dir_begin()
+				var af := imp_assets.get_next()
+				while af != "":
+					if not imp_assets.current_is_dir():
+						imp_asset_n += 1
+					af = imp_assets.get_next()
+			var imp_failed: Array = imp.get("failed_files", [])
+			if imp_asset_n > 0 and imp_failed.is_empty():
+				_ok("导出→导入：图片资产落盘（%d 个，无写入失败）" % imp_asset_n)
+			else:
+				_fail("导入后资产缺失 count=%d failed=%s" % [imp_asset_n, str(imp_failed)])
 			store.delete_project(imp_id)
 			var gone: bool = not DirAccess.dir_exists_absolute(
 				ProjectSettings.globalize_path(store.project_dir(imp_id)))

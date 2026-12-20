@@ -195,18 +195,25 @@ func import_project(src_abs: String) -> Dictionary:
 	var reader2 := ZIPReader.new()
 	if reader2.open(src_abs) != OK:
 		return {"ok": false, "error": "无法读取文件"}
+	var failed: Array = []  # 写入失败的文件（导入后资产缺失会表现为图片失效）
 	for file_path in reader2.get_files():
 		if file_path.ends_with("/") or file_path.contains(".."):
 			continue  # 跳过目录项与越界路径（zip 安全）
 		var content := reader2.read_file(file_path)
-		var gd := FileAccess.open("%s/%s" % [dest_dir, file_path], FileAccess.WRITE)
-		if gd != null:
-			gd.store_buffer(content)
-			gd.close()
+		var abs_dest := ProjectSettings.globalize_path("%s/%s" % [dest_dir, file_path])
+		# 必须先建父目录：zip 包内没有目录项，assets/ 不存在时 FileAccess.open
+		# 会静默失败，导致导入后所有图片资产（背景图/图标）全部失效
+		DirAccess.make_dir_recursive_absolute(abs_dest.get_base_dir())
+		var gd := FileAccess.open(abs_dest, FileAccess.WRITE)
+		if gd == null:
+			failed.append(file_path)
+			continue
+		gd.store_buffer(content)
+		gd.close()
 	reader2.close()
 	data["meta"]["id"] = new_id
 	save_project(new_id, data)
-	return {"ok": true, "id": new_id, "name": proj_name}
+	return {"ok": true, "id": new_id, "name": proj_name, "failed_files": failed}
 
 
 # ---------- 图标库 ----------

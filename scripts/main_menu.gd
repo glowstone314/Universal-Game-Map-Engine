@@ -108,7 +108,12 @@ func _on_import_file_selected(path: String) -> void:
 	var result: Dictionary = Store.import_project(path)
 	if bool(result.get("ok", false)):
 		_refresh_list()
-		_set_menu_status("已导入项目「%s」" % String(result.get("name", "")))
+		var failed_files: Array = result.get("failed_files", [])
+		if failed_files.is_empty():
+			_set_menu_status("已导入项目「%s」" % String(result.get("name", "")))
+		else:
+			_set_menu_status("已导入「%s」，但 %d 个文件写入失败（图片可能失效）" % [
+				String(result.get("name", "")), failed_files.size()])
 	else:
 		_set_menu_status("导入失败：%s" % String(result.get("error", "未知错误")))
 
