@@ -536,6 +536,7 @@ func _build_topbar() -> void:
 	title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title_label.tooltip_text = "点击修改项目名称"
 	title_label.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	title_label.mouse_filter = Control.MOUSE_FILTER_STOP  # Label 默认 IGNORE，收不到点击
 	title_label.gui_input.connect(_on_title_clicked)
 	top_box.add_child(title_label)
 	_mode_btn = Button.new()

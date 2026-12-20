@@ -43,6 +43,14 @@ func _run() -> void:
 	_check(editor.preview_mode == true, "打开项目后默认为预览模式")
 	editor._set_preview_mode(false)  # 后续用例在编辑模式下进行
 	# 项目名称可修改（顶栏标题点击 → 重命名对话框）
+	# 回归：Label 默认 mouse_filter=IGNORE 收不到点击，必须 STOP
+	_check(editor.title_label.mouse_filter == Control.MOUSE_FILTER_STOP,
+		"顶栏标题可接收点击（mouse_filter=STOP）")
+	var title_click := InputEventMouseButton.new()
+	title_click.button_index = MOUSE_BUTTON_LEFT
+	title_click.pressed = true
+	editor._on_title_clicked(title_click)
+	_check(editor._rename_kind == "project", "点击标题进入项目改名")
 	editor._on_rename_project()
 	editor._rename_input.text = "  改名后的项目  "
 	editor._on_rename_confirmed()
