@@ -42,6 +42,16 @@ func _run() -> void:
 	await get_tree().process_frame
 	_check(editor.preview_mode == true, "打开项目后默认为预览模式")
 	editor._set_preview_mode(false)  # 后续用例在编辑模式下进行
+	# 项目名称可修改（顶栏标题点击 → 重命名对话框）
+	editor._on_rename_project()
+	editor._rename_input.text = "  改名后的项目  "
+	editor._on_rename_confirmed()
+	_check(String(editor.project_data["meta"]["name"]) == "改名后的项目"
+		and editor.title_label.text == "改名后的项目",
+		"项目名称可修改并同步顶栏标题（去首尾空格）")
+	editor._rename_input.text = "   "
+	editor._on_rename_confirmed()
+	_check(String(editor.project_data["meta"]["name"]) == "改名后的项目", "空名称不覆盖原项目名")
 
 	# 1. 地图节点与图层
 	var map_node: MapNode = editor._current_map_node()

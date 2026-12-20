@@ -157,7 +157,7 @@ var _delete_map_dialog: ConfirmationDialog
 var _delete_dim_dialog: ConfirmationDialog
 var _rename_dialog: AcceptDialog
 var _rename_input: LineEdit
-var _rename_kind := ""  # "map" / "dimension"
+var _rename_kind := ""  # "map" / "dimension" / "project"
 var _delete_map_id := ""
 var _delete_dim_id := ""
 
@@ -534,6 +534,9 @@ func _build_topbar() -> void:
 	title_label.text = String(project_data["meta"].get("name", "项目"))
 	title_label.add_theme_font_size_override("font_size", _fs(18))
 	title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_label.tooltip_text = "点击修改项目名称"
+	title_label.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	title_label.gui_input.connect(_on_title_clicked)
 	top_box.add_child(title_label)
 	_mode_btn = Button.new()
 	_mode_btn.text = "预览"
@@ -1262,6 +1265,21 @@ func _on_add_dimension() -> void:
 	_set_status("已新建维度 %s" % dim["name"])
 
 
+## 顶栏标题点击 → 修改项目名称
+func _on_title_clicked(event: InputEvent) -> void:
+	if event is InputEventMouseButton and (event as InputEventMouseButton).pressed \
+			and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+		get_viewport().set_input_as_handled()  # 不穿透画布
+		_on_rename_project()
+
+
+func _on_rename_project() -> void:
+	_rename_kind = "project"
+	_rename_dialog.title = "修改项目名称"
+	_rename_input.text = String(project_data["meta"].get("name", ""))
+	_rename_dialog.popup_centered()
+
+
 func _on_rename_map() -> void:
 	_rename_kind = "map"
 	_rename_dialog.title = "重命名地图"
@@ -1283,10 +1301,16 @@ func _on_rename_confirmed() -> void:
 	_begin_mutation("重命名")
 	if _rename_kind == "map":
 		_current_map_data()["name"] = new_name
-	else:
+	elif _rename_kind == "dimension":
 		_current_dim_data()["name"] = new_name
+	else:
+		project_data["meta"]["name"] = new_name
+		title_label.text = new_name
 	_commit_mutation()
 	_sync_map_ui()
+	if _rename_kind == "project":
+		Store.save_project(project_id, project_data)  # 项目名立即落盘（主菜单列表同步）
+		_set_status("项目名称已改为「%s」" % new_name)
 
 
 func _on_delete_map_request() -> void:
