@@ -1197,6 +1197,27 @@ func _run() -> void:
 	var region38b: Dictionary = regions38[1]
 	_check(String(region38b["type"]) == "legend" and editor._bottom_sel_id == String(region38b["id"]),
 		"新区域自动选中")
+	# 切换地图时底部子面板随当前地图刷新（区域数据属于地图）
+	editor._on_add_map()  # 同维度第二张地图（底部区域为空）
+	var map38b_id: String = editor.current_map_id
+	editor._focus_map(dim38_id)
+	await get_tree().process_frame
+	editor._focus_map(map38b_id)
+	await get_tree().process_frame
+	var shown38b := 0
+	for c in editor._bottom_regions_box.get_children():
+		if c is PanelContainer:
+			shown38b += 1
+	_check(shown38b == 0,
+		"切到同维度其他地图后底部子面板显示该地图的区域（%d 个，期望 0）" % shown38b)
+	editor._focus_map(dim38_id)
+	await get_tree().process_frame
+	var shown38 := 0
+	for c in editor._bottom_regions_box.get_children():
+		if c is PanelContainer:
+			shown38 += 1
+	_check(shown38 == 2, "切回原地图后底部子面板恢复其区域（%d 个）" % shown38)
+	editor._select_bottom_region(String(region38b["id"]))  # 恢复选中（_on_add_map 会清空）
 	# 回归：选中区域后右侧检查器显示底部区域编辑器（曾漏接分支无反应）
 	editor._rebuild_inspector()
 	var ins38_first: Label = null

@@ -347,6 +347,7 @@ func _focus_map(map_id: String) -> void:
 		_refresh_coord_ui(map_node, map_node.map_data.get("coordinate_system", {}))
 		_refresh_calib_list()
 	_refresh_ref_list()  # 背景图层列表随当前地图切换（此前漏刷，显示的还是上一张地图的）
+	_rebuild_bottom_panel()  # 底部子面板的区域数据属于地图，切换时必须重建
 	if changed:
 		_set_status("当前地图：%s" % _current_map_data().get("name", ""))
 
