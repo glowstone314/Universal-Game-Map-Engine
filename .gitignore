@@ -4,3 +4,5 @@
 
 # WorkBuddy 会话数据
 .workbuddy/
+
+build/
