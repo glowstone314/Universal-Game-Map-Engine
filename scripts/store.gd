@@ -42,16 +42,47 @@ func get_ui_font_scale() -> float:
 
 func set_ui_font_scale(v: float) -> void:
 	editor_settings["ui_font_scale"] = clampf(v, 0.5, 3.0)
-	save_editor_settings()
+	_settings_dirty = true
 
 
 func get_editor_setting(key: String, def_val: Variant) -> Variant:
 	return editor_settings.get(key, def_val)
 
 
+## 编辑器设置写入：内存立即生效，落盘防抖。
+## 拖拽面板宽度/高度时每帧会写 6 个设置，每次落盘 ~4ms（JSON 写盘），
+## 合并为停止操作 0.5s 后一次写盘；退出/切场景时 flush。
+const SETTINGS_SAVE_DELAY := 0.5
+var _settings_dirty := false
+var _settings_save_timer := 0.0
+
 func set_editor_setting(key: String, value: Variant) -> void:
 	editor_settings[key] = value
+	_settings_dirty = true
+
+
+func _process(delta: float) -> void:
+	if _settings_dirty:
+		_settings_save_timer += delta
+		if _settings_save_timer >= SETTINGS_SAVE_DELAY:
+			flush_editor_settings()
+
+
+func flush_editor_settings() -> void:
+	if not _settings_dirty:
+		return
+	_settings_dirty = false
+	_settings_save_timer = 0.0
 	save_editor_settings()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST or what == NOTIFICATION_PREDELETE:
+		flush_editor_settings()
+
+
+func _exit_tree() -> void:
+	flush_editor_settings()
 
 
 # ---------- 路径 ----------
@@ -156,12 +187,16 @@ func export_project(project_id: String, dest_abs: String) -> bool:
 	packer.start_file("project.json")
 	packer.write_file(JSON.stringify(data, "\t").to_utf8_buffer())
 	packer.close_file()
+	# 导出用 A 逻辑：只打包当前数据引用的资产，未使用资源不进包（磁盘上保留，
+	# 供撤销恢复使用）
+	var refs := {}
+	_collect_asset_refs(data, refs)
 	var dir := DirAccess.open(assets_dir(project_id))
 	if dir != null:
 		dir.list_dir_begin()
 		var f := dir.get_next()
 		while f != "":
-			if not dir.current_is_dir():
+			if not dir.current_is_dir() and refs.has("assets/%s" % f):
 				var bytes := FileAccess.get_file_as_bytes(
 					ProjectSettings.globalize_path("%s/%s" % [assets_dir(project_id), f]))
 				packer.start_file("assets/%s" % f)
@@ -236,12 +271,58 @@ func upsert_icon_library(data: Dictionary, path: String) -> bool:
 	return true
 
 
-func save_project(project_id: String, data: Dictionary) -> bool:
+## keep_refs：额外保留的资产引用（编辑器传入撤销历史里的引用，保证
+## 「删除 → 保存 → 撤销」恢复的组件图片不失效）
+func save_project(project_id: String, data: Dictionary, keep_refs: Dictionary = {}) -> bool:
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(project_dir(project_id)))
 	var meta: Dictionary = data.get("meta", {})
 	meta["modified_at"] = now()
 	data["meta"] = meta
+	prune_unused_assets(project_id, data, keep_refs)  # 保存时清理未被引用的资产文件
 	return _write_json("%s/project.json" % project_dir(project_id), data)
+
+
+# ---------- 资产清理 ----------
+
+## 递归收集项目数据里所有资产引用（以 "assets/" 开头的字符串）
+func _collect_asset_refs(v: Variant, out: Dictionary) -> void:
+	if v is Dictionary:
+		for k: Variant in v:
+			_collect_asset_refs((v as Dictionary)[k], out)
+	elif v is Array:
+		for e: Variant in v:
+			_collect_asset_refs(e, out)
+	elif v is String and (v as String).begins_with("assets/"):
+		out[v] = true
+
+
+## 删除 assets/ 下未被项目数据引用的文件；返回删除数量。
+## 引用集合从整棵项目数据树收集（图标/底图/参考图/模板/底部面板/图标库等
+## 全部字段），不依赖具体字段名，新增引用点无需改这里。
+func prune_unused_assets(project_id: String, data: Dictionary, keep_refs: Dictionary = {}) -> int:
+	var refs := keep_refs.duplicate()  # 额外保留（撤销历史等）
+	_collect_asset_refs(data, refs)
+	var dir_abs := ProjectSettings.globalize_path(assets_dir(project_id))
+	var dir := DirAccess.open(assets_dir(project_id))
+	if dir == null:
+		return 0
+	var removed := 0
+	var stale: Array = []
+	dir.list_dir_begin()
+	var f := dir.get_next()
+	while f != "":
+		if not dir.current_is_dir():
+			var rel := "assets/%s" % f
+			if not refs.has(rel):
+				if DirAccess.remove_absolute("%s/%s" % [dir_abs, f]) == OK:
+					removed += 1
+					stale.append(rel)
+		f = dir.get_next()
+	if removed > 0:
+		_invalidate_asset_cache(project_id)  # 哈希去重表按目录现算，失效即可
+		for rel: String in stale:
+			_texture_cache.erase("%s|%s" % [project_id, rel])  # 清掉已删文件的纹理缓存
+	return removed
 
 
 # ---------- 数据构造 ----------

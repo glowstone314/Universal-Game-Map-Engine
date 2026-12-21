@@ -10,6 +10,8 @@ var _new_dialog: AcceptDialog
 var _name_input: LineEdit
 var _delete_target := ""
 var _font_scale := 1.0
+var _about_dialog: AcceptDialog
+var _about_text: Label
 
 
 ## 显式字号按用户设置的字体缩放换算
@@ -64,6 +66,11 @@ func _build_ui() -> void:
 	import_btn.tooltip_text = "从 .gmproj / .zip 项目包导入"
 	import_btn.pressed.connect(_on_import_project)
 	btn_row.add_child(import_btn)
+	var about_btn := Button.new()
+	about_btn.text = "关于"
+	about_btn.tooltip_text = "版本与说明"
+	about_btn.pressed.connect(_on_about)
+	btn_row.add_child(about_btn)
 	vbox.add_child(btn_row)
 
 	var scroll := ScrollContainer.new()
@@ -75,6 +82,19 @@ func _build_ui() -> void:
 	_list_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_list_box.add_theme_constant_override("separation", 8)
 	scroll.add_child(_list_box)
+
+	# 关于对话框
+	_about_dialog = AcceptDialog.new()
+	_about_dialog.title = "关于"
+	_about_dialog.ok_button_text = "关闭"
+	var about_box := VBoxContainer.new()
+	about_box.add_theme_constant_override("separation", 8)
+	_about_text = Label.new()
+	_about_text.custom_minimum_size = Vector2(420, 0)
+	_about_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	about_box.add_child(_about_text)
+	_about_dialog.add_child(about_box)
+	add_child(_about_dialog)
 
 	# 新建项目对话框
 	_new_dialog = AcceptDialog.new()
@@ -98,6 +118,20 @@ func _build_ui() -> void:
 	_import_dialog.set_filters(PackedStringArray(["*.gmproj ; 项目包", "*.zip ; 项目包(zip)"]))
 	_import_dialog.file_selected.connect(_on_import_file_selected)
 	add_child(_import_dialog)
+
+
+func _on_about() -> void:
+	var ver := String(ProjectSettings.get_setting("application/config/version", "1.0.0"))
+	var engine_ver := String(Engine.get_version_info().get("string", ""))
+	_about_text.text = (
+		"通用游戏地图引擎\n"
+		+ "版本：%s\n" % ver
+		+ "引擎：Godot %s\n\n" % engine_ver
+		+ "把游戏世界整理成「维度 → 地图 → 组件 / 区域」的层级结构，"
+		+ "给地图打点、标坐标、配图例，并导出为可分享的项目包。\n\n"
+		+ "https://github.com/glowstone314/Universal-Game-Map-Engine\n"
+		+ "数据目录：%s" % ProjectSettings.globalize_path("user://"))
+	_about_dialog.popup_centered()
 
 
 func _on_import_project() -> void:

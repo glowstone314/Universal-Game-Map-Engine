@@ -194,10 +194,19 @@ func _ready() -> void:
 	_set_preview_mode(true)  # 打开项目后默认进入预览模式（看图优先，点"编辑"切回）
 
 
+## 保存项目：把撤销历史里出现过的资产引用一并保留（B 逻辑），
+## 保证「删除组件 → 保存 → 撤销」恢复后图片不失效。
+func _save_project() -> bool:
+	var keep := {}
+	for snap: Dictionary in _history:
+		Store._collect_asset_refs(snap, keep)
+	return Store.save_project(project_id, project_data, keep)
+
+
 func _exit_tree() -> void:
 	# 离开场景前自动落盘，保证"关了再开能接着干"
 	if not project_data.is_empty():
-		Store.save_project(project_id, project_data)
+		_save_project()
 
 
 func _process(delta: float) -> void:
@@ -213,7 +222,7 @@ func _process(delta: float) -> void:
 		_coord_drag_end()
 	if _bottom_drag_idx >= 0 and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		_bottom_drag_idx = -1  # 区域分隔条拖拽 release 丢失的兜底
-		Store.save_project(project_id, project_data)
+		_save_project()
 	# 方向键移动：1 秒无按键则把整段移动合并为一条撤销记录
 	if _nudge_pending:
 		_nudge_idle += delta
@@ -1310,7 +1319,7 @@ func _on_rename_confirmed() -> void:
 	_commit_mutation()
 	_sync_map_ui()
 	if _rename_kind == "project":
-		Store.save_project(project_id, project_data)  # 项目名立即落盘（主菜单列表同步）
+		_save_project()  # 项目名立即落盘（主菜单列表同步）
 		_set_status("项目名称已改为「%s」" % new_name)
 
 
@@ -3915,7 +3924,7 @@ func _redo() -> void:
 ## 仅撤销/重做路径使用：应用历史快照并整场重建
 func _apply_snapshot(snap: Dictionary) -> void:
 	project_data = snap
-	Store.save_project(project_id, project_data)
+	_save_project()
 	_refresh_all()
 
 
@@ -4031,7 +4040,7 @@ func _on_file_selected(path: String) -> void:
 				push_error("图标库导入失败：%s" % path)
 				return
 			Store.upsert_icon_library(project_data, rel8)
-			Store.save_project(project_id, project_data)  # 立即落库（对话框打开期间不依赖编辑器保存）
+			_save_project()  # 立即落库（对话框打开期间不依赖编辑器保存）
 			_refresh_icon_lib()
 		"region_img_add":
 			var rel9 := Store.import_image(project_id, path)
@@ -4077,7 +4086,7 @@ func _on_export_path_selected(dest: String) -> void:
 func _save_now() -> void:
 	if project_data.is_empty():
 		return
-	if Store.save_project(project_id, project_data):
+	if _save_project():
 		title_label.text = "%s（已保存）" % String(project_data["meta"].get("name", "项目"))
 
 
@@ -4292,7 +4301,7 @@ func _on_bottom_divider_input(event: InputEvent, index: int) -> void:
 				float((regions[index] as Dictionary).get("ratio", 1.0)))
 		elif _bottom_drag_idx >= 0:
 			_bottom_drag_idx = -1
-			Store.save_project(project_id, project_data)  # 拖拽结束落盘（同面板宽度，实时调参不进历史）
+			_save_project()  # 拖拽结束落盘（同面板宽度，实时调参不进历史）
 			_rebuild_bottom_panel()  # 拖拽中不重建（保指针捕获），松开校准一次
 	elif event is InputEventMouseMotion and _bottom_drag_idx >= 0:
 		# 鼠标拖出分隔条后松开，release 不会送达本控件 → _bottom_drag_idx 会卡住，
@@ -4300,7 +4309,7 @@ func _on_bottom_divider_input(event: InputEvent, index: int) -> void:
 		# 双保险：motion 时必须仍按着左键；_process 兜底清除。
 		if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 			_bottom_drag_idx = -1
-			Store.save_project(project_id, project_data)
+			_save_project()
 			return
 		var gx: float = (_bottom_regions_box.get_global_transform() * (event as InputEventMouseMotion).position).x
 		_bottom_apply_drag(_bottom_drag_idx, gx - _bottom_drag_x)
@@ -4622,7 +4631,7 @@ func _on_legend_item_gui_input(event: InputEvent, owner_id: String, index: int, 
 				"moved": false, "flow": flow}
 		elif _legend_drag.get("owner", "") == owner_id:
 			if _legend_drag.get("moved", false):
-				Store.save_project(project_id, project_data)  # 同面板宽度：实时调参不进历史
+				_save_project()  # 同面板宽度：实时调参不进历史
 				_rebuild_bottom_panel()
 			_legend_drag = {}
 	elif event is InputEventMouseMotion and _legend_drag.get("owner", "") == owner_id \
@@ -4931,7 +4940,7 @@ func _on_bottom_item_drag_input(event: InputEvent, region: Dictionary, index: in
 				"moved": false, "box": list_box}
 		elif _bottom_item_drag.get("region", {}) == region:
 			if _bottom_item_drag.get("moved", false):
-				Store.save_project(project_id, project_data)  # 实时调参不进历史
+				_save_project()  # 实时调参不进历史
 				_rebuild_bottom_panel()
 				_rebuild_inspector()  # 刷新条目 bind 的 index
 			_bottom_item_drag = {}

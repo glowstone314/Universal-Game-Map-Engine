@@ -106,16 +106,17 @@ func _run() -> void:
 		_fail("同图重复导入未复用资产（%s vs %s）" % [rel1, rel2])
 	else:
 		_ok("同图重复导入复用同一资产文件")
-	# 手工造一个内容相同的重复文件（名字字典序更小 → 去重时保留它），
-	# 让项目引用 rel1（将被删除）→ 加载时应改写引用到保留文件
+	# 项目引用 rel1 并保存（保存时清理未引用资产；此时还没有重复文件）
 	var assets_abs: String = ProjectSettings.globalize_path(store.assets_dir(pid))
-	DirAccess.copy_absolute(
-		ProjectSettings.globalize_path("%s/%s" % [store.project_dir(pid), rel1]),
-		assets_abs + "/aaa_dup.png")
 	var ic: Dictionary = store.new_icon_item(rel1)
 	(data["dimensions"][0]["maps"][0]["components"][0]["icons"] as Array).append(ic)
 	if not store.save_project(pid, data):
 		_fail("保存引用重复资产的存档失败")
+	# 保存后再手工造一个内容相同的重复文件（名字字典序更小 → 去重时保留它），
+	# 加载时应改写引用到保留文件并删掉原文件（不在保存路径上，避免被清理先删）
+	DirAccess.copy_absolute(
+		ProjectSettings.globalize_path("%s/%s" % [store.project_dir(pid), rel1]),
+		assets_abs + "/aaa_dup.png")
 	var data3: Dictionary = store.load_project(pid)  # 加载时自动去重
 	var icon_path: String = String(((((data3["dimensions"] as Array)[0] as Dictionary)["maps"][0]["components"][0]["icons"] as Array)[0] as Dictionary)["path"])
 	var dup_gone: bool = not FileAccess.file_exists(
@@ -167,6 +168,75 @@ func _run() -> void:
 				_ok("导入的测试项目已清理")
 			else:
 				_fail("导入项目清理失败")
+
+	# 8. 保存时清理未使用资源（B：保留撤销历史引用；A：导出只打包引用资产）
+	var prune_pid: String = store.create_project("资产清理测试")
+	var pa := Image.create(8, 8, false, Image.FORMAT_RGBA8)
+	pa.fill(Color(1.0, 0.0, 0.0))
+	var pb := Image.create(8, 8, false, Image.FORMAT_RGBA8)
+	pb.fill(Color(0.0, 1.0, 0.0))
+	var pc := Image.create(8, 8, false, Image.FORMAT_RGBA8)
+	pc.fill(Color(0.0, 0.0, 1.0))
+	var pa_path := ProjectSettings.globalize_path("user://prune_a.png")
+	var pb_path := ProjectSettings.globalize_path("user://prune_b.png")
+	var pc_path := ProjectSettings.globalize_path("user://prune_c.png")
+	pa.save_png(pa_path)
+	pb.save_png(pb_path)
+	pc.save_png(pc_path)
+	var rel_a: String = store.import_image(prune_pid, pa_path)
+	var rel_b: String = store.import_image(prune_pid, pb_path)
+	var rel_c: String = store.import_image(prune_pid, pc_path)
+	var pdata: Dictionary = store.load_project(prune_pid)
+	# 数据只引用 a（地图底图）与 b（底部面板图片条目），c 不引用
+	((pdata["dimensions"] as Array)[0]["maps"][0] as Dictionary)["background_image"] = rel_a
+	pdata["bottom_panel"] = {"regions": [{"id": "r1", "type": "text_image", "ratio": 1.0,
+		"items": [{"type": "image", "path": rel_b, "scale": 1.0, "row": 0}]}]}
+	var dir_p := ProjectSettings.globalize_path(store.project_dir(prune_pid))
+	# B 逻辑：keep_refs 带 c（撤销历史里有）→ 保存后 c 保留
+	store.save_project(prune_pid, pdata, {rel_c: true})
+	var c_kept := FileAccess.file_exists("%s/%s" % [dir_p, rel_c])
+	if c_kept:
+		_ok("B 逻辑：撤销历史里的引用被保留（c 未删）")
+	else:
+		_fail("B 逻辑失效：keep_refs 里的 c 被删了")
+	# A 逻辑：普通保存（无 keep）→ 未引用的 c 被清理
+	store.save_project(prune_pid, pdata)
+	var a_ok := FileAccess.file_exists("%s/%s" % [dir_p, rel_a])
+	var b_ok := FileAccess.file_exists("%s/%s" % [dir_p, rel_b])
+	var c_gone := not FileAccess.file_exists("%s/%s" % [dir_p, rel_c])
+	if a_ok and b_ok and c_gone:
+		_ok("A 逻辑：保存时清理未使用资源（引用保留 / 未引用删除）")
+	else:
+		_fail("资产清理错误 a=%s b=%s c已删=%s" % [a_ok, b_ok, c_gone])
+	# 幂等：再次清理不再删
+	if store.prune_unused_assets(prune_pid, pdata) == 0:
+		_ok("重复保存不重复清理（幂等）")
+	else:
+		_fail("幂等性破坏")
+	# 导出只打包被引用的资产：磁盘上放一个未引用的 d，导出包内不应出现
+	DirAccess.copy_absolute("%s/%s" % [dir_p, rel_b], "%s/assets/unused_d.png" % dir_p)
+	var prune_pack := ProjectSettings.globalize_path("user://prune_export.gmproj")
+	if not store.export_project(prune_pid, prune_pack):
+		_fail("清理测试项目导出失败")
+	else:
+		var zr := ZIPReader.new()
+		if zr.open(prune_pack) == OK:
+			var pack_files: PackedStringArray = zr.get_files()
+			var has_d := false
+			var has_ab := 0
+			for pf in pack_files:
+				if pf == "assets/unused_d.png":
+					has_d = true
+				elif pf == rel_a or pf == rel_b:
+					has_ab += 1
+			zr.close()
+			if not has_d and has_ab == 2:
+				_ok("导出只打包被引用的资产（未引用文件不进包）")
+			else:
+				_fail("导出过滤错误 has_d=%s 引用资产数=%d" % [has_d, has_ab])
+		else:
+			_fail("导出包无法读取")
+	store.delete_project(prune_pid)
 
 	# 6. 删除（移入回收站）
 	if not store.delete_project(pid):

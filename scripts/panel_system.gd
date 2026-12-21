@@ -201,7 +201,7 @@ func visible_rect() -> Rect2:
 
 # ---------- 布局 ----------
 
-func refresh() -> void:
+func refresh(emit_changed := true) -> void:
 	var vp := get_viewport_rect().size
 	var lw := left_width_eff()
 	var rw := right_width_eff()
@@ -240,7 +240,8 @@ func refresh() -> void:
 	_bottom_handle.size = Vector2(maxf(vp.x - bl - br, 0.0), 6.0)
 
 	_layout_toggles(vp, lw, rw)
-	changed.emit()
+	if emit_changed:
+		changed.emit()
 
 
 func _layout_toggles(vp: Vector2, lw: float, rw: float) -> void:
@@ -324,7 +325,7 @@ func _apply_drag(gp: Vector2) -> void:
 			right_width = clampf(get_viewport_rect().size.x - (gp.x - _drag_offset), RIGHT_MIN, RIGHT_MAX)
 		"bottom":
 			bottom_height = clampf(_drag_start_h - (gp.y - _drag_start), BOTTOM_MIN, BOTTOM_MAX)
-	refresh()
+	refresh(false)  # 拖拽中不发 changed（每帧通知会触发外部写盘/重建）
 
 
 func _end_drag() -> void:
