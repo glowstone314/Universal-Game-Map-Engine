@@ -401,6 +401,16 @@ func _run() -> void:
 		and editor.selected_node.global_position.distance_to(mv_world_before) < 0.01,
 		"移回原地图后位置与最初一致")
 
+	# 12c. 右下角实时显示当前地图
+	_check(editor._map_label != null
+		and editor._map_label.text.contains(String(editor._current_map_data().get("name", ""))),
+		"右下角显示当前地图（%s）" % (editor._map_label.text if editor._map_label != null else "null"))
+	editor._focus_map(map1_id)
+	_check(editor._map_label.text.contains(String(editor._find_map_data_by_id(map1_id).get("name", "")))
+		and editor._map_label.text.contains(String(editor._current_dim_data().get("name", ""))),
+		"切换地图后右下角同步更新（含维度名，%s）" % editor._map_label.text)
+	editor._focus_map(map2_id)
+
 	# 13. M5：区域几何编辑（多边形顶点拖动 + 插入顶点）
 	editor._begin_mutation("建测试区域")
 	var poly_region: Dictionary = store.new_region("polygon",

@@ -117,6 +117,7 @@ var _brush_stroke: PackedVector2Array = []
 var ui_layer: CanvasLayer
 var title_label: Label
 var _status_label: Label
+var _map_label: Label  # 右下角当前维度/地图标签
 var _inspector_box: VBoxContainer
 var _mode_btn: Button
 var preview_mode := false  # M4：预览模式（看图 + 跳转导航，隐藏编辑面板）
@@ -1181,10 +1182,35 @@ func _build_statusbar() -> void:
 	var bottom := PanelContainer.new()
 	bottom.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	panel_system.status_bar.add_child(bottom)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	bottom.add_child(row)
 	_status_label = Label.new()
 	_status_label.text = "M3：多维度/多地图 + 跳转组件（切回主菜单时自动保存）"
 	_status_label.modulate = Color(1.0, 1.0, 1.0, 0.85)
-	bottom.add_child(_status_label)
+	_status_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_status_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	row.add_child(_status_label)
+	# 右下角实时显示当前地图（随地图/维度切换刷新）
+	_map_label = Label.new()
+	_map_label.modulate = Color(1.0, 1.0, 1.0, 0.7)
+	_map_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_map_label.tooltip_text = "当前维度 / 地图"
+	row.add_child(_map_label)
+	_update_map_label()
+
+
+## 右下角地图标签：当前维度 / 地图名
+func _update_map_label() -> void:
+	if _map_label == null:
+		return
+	var map_data := _current_map_data()
+	if map_data.is_empty():
+		_map_label.text = ""
+		return
+	_map_label.text = "%s / %s" % [
+		String(_current_dim_data().get("name", "维度")),
+		String(map_data.get("name", "地图"))]
 	
 
 func _hint_label(text: String) -> Label:
@@ -1466,6 +1492,7 @@ func _on_dim_bg_image_remove() -> void:
 
 
 func _sync_map_ui() -> void:
+	_update_map_label()  # 右下角地图标签随切换实时刷新
 	if _dim_option == null:
 		return
 	if _dim_bg_color_btn != null:
