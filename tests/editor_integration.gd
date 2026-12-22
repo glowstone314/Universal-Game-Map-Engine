@@ -359,6 +359,48 @@ func _run() -> void:
 	editor._redo()
 	await get_tree().process_frame
 
+	# 12b. 组件移动到其他地图：在维度中的位置不变（世界坐标保持）
+	editor._select_by_id(comp2_id)
+	var mv_world_before: Vector2 = editor.selected_node.global_position
+	editor._on_move_comp_request()
+	var mv_idx: int = editor._move_map_ids.find(map1_id)
+	_check(mv_idx >= 0, "移动对话框列出其他地图")
+	editor._move_map_opt.select(mv_idx)
+	editor._on_move_comp_confirmed()
+	await get_tree().process_frame
+	_check(editor.current_map_id == map1_id, "移动后聚焦目标地图")
+	_check(editor.selected_node != null and is_instance_valid(editor.selected_node)
+		and String(editor.selected_node.comp_data["id"]) == comp2_id
+		and editor.selected_node.parent_map.map_id() == map1_id,
+		"组件归属目标地图且保持选中")
+	_check(editor.selected_node.global_position.distance_to(mv_world_before) < 0.01,
+		"移动后维度内位置不变（世界坐标 %s → %s）" % [mv_world_before, editor.selected_node.global_position])
+	var mv_in_src := false
+	for c: Dictionary in editor._find_map_data_by_id(map2_id)["components"]:
+		if String(c["id"]) == comp2_id:
+			mv_in_src = true
+	_check(not mv_in_src, "源地图不再包含该组件")
+	# 撤销恢复回原地图
+	editor._undo()
+	await get_tree().process_frame
+	var mv_back := false
+	for c: Dictionary in editor._find_map_data_by_id(map2_id)["components"]:
+		if String(c["id"]) == comp2_id:
+			mv_back = true
+	_check(mv_back, "撤销后组件回到原地图")
+	editor._redo()
+	await get_tree().process_frame
+	# 还原：把组件移回 map2（维度位置不变 → 回到原局部坐标），后续用例依赖它在 map2
+	editor._select_by_id(comp2_id)
+	editor._on_move_comp_request()
+	editor._move_map_opt.select(editor._move_map_ids.find(map2_id))
+	editor._on_move_comp_confirmed()
+	await get_tree().process_frame
+	_check(editor.selected_node != null and is_instance_valid(editor.selected_node)
+		and editor.selected_node.parent_map.map_id() == map2_id
+		and editor.selected_node.global_position.distance_to(mv_world_before) < 0.01,
+		"移回原地图后位置与最初一致")
+
 	# 13. M5：区域几何编辑（多边形顶点拖动 + 插入顶点）
 	editor._begin_mutation("建测试区域")
 	var poly_region: Dictionary = store.new_region("polygon",
@@ -463,7 +505,7 @@ func _run() -> void:
 	editor.hover_pick_enabled = true
 
 	# 17. 坐标手柄拖拽 + 标定点修改 + 按钮迁移 + 网格透明
-	_check(editor.tool_buttons.size() == 6, "标定按钮已移出工具组（6 个工具按钮）")
+	_check(editor.tool_buttons.size() == 2, "填色工具已从 UI 移除（工具组只剩 选择/添加组件）")
 	_check(editor._calib_btn != null and editor._calib_btn.is_inside_tree(), "添加标定点按钮在坐标系统区")
 	editor._on_coord_enabled(true)
 	_check(not (editor._current_map_node().coord_overlay as Node2D).has_meta("show_grid"),
@@ -768,6 +810,29 @@ func _run() -> void:
 	var tpls: Array = editor.project_data["templates"]
 	var tpl_index: int = tpls.size() - 1
 	var tpl_id: String = String((tpls[tpl_index] as Dictionary)["id"])
+	# 模板拖拽排序：首行拖到末行 → 数据顺序交换 + 列表实时换位
+	editor._refresh_templates()
+	await get_tree().process_frame
+	var tpl_rows: Array = []
+	for c in editor._template_box.get_children():
+		if c is Control and (c as Control).has_meta("tpl_row"):
+			tpl_rows.append(c)
+	_check(tpl_rows.size() >= 2, "模板列表带拖拽手柄（%d 行）" % tpl_rows.size())
+	if tpl_rows.size() >= 2:
+		var first_tpl_id := String((tpls[0] as Dictionary)["id"])
+		var last_i: int = tpl_rows.size() - 1
+		editor._tpl_drag = {"index": 0, "start_y": 0.0, "moved": true, "box": editor._template_box}
+		editor._tpl_drag_to_nearest(
+			(tpl_rows[last_i] as Control).get_global_rect().get_center().y, editor._template_box)
+		_check(String((tpls[0] as Dictionary)["id"]) != first_tpl_id
+			and String((tpls[last_i] as Dictionary)["id"]) == first_tpl_id,
+			"模板拖拽排序：首行拖到末行，顺序交换")
+		editor._tpl_drag = {}
+		# 还原顺序，避免影响后续用例
+		var moved_tpl: Dictionary = tpls[last_i]
+		tpls.remove_at(last_i)
+		tpls.insert(0, moved_tpl)
+		editor._refresh_templates()
 	editor._on_place_template(tpl_index)
 	editor._place_component_from_pending(Vector2(80.0, 80.0))
 	var inst1_id: String = String(editor.selected_node.comp_data["id"])

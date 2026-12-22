@@ -158,6 +158,9 @@ var _delete_dim_dialog: ConfirmationDialog
 var _rename_dialog: AcceptDialog
 var _rename_input: LineEdit
 var _rename_kind := ""  # "map" / "dimension" / "project"
+var _move_map_dialog: AcceptDialog
+var _move_map_opt: OptionButton
+var _move_map_ids: Array = []  # 对话框选项对应的地图 id
 var _delete_map_id := ""
 var _delete_dim_id := ""
 
@@ -973,7 +976,7 @@ func _build_left_panel() -> void:
 	# —— 工具 ——
 	_section_header_into(left_box, "工具")
 	var tool_group := ButtonGroup.new()
-	var tool_names := ["选择", "添加组件", "矩形填色", "多边形填色", "画笔填色", "吸管取色"]
+	var tool_names := ["选择", "添加组件"]
 	tool_buttons.clear()
 	for i in tool_names.size():
 		var btn := Button.new()
@@ -985,39 +988,8 @@ func _build_left_panel() -> void:
 		left_box.add_child(btn)
 		tool_buttons.append(btn)
 
-	# —— 填色 ——
-	_section_header_into(left_box, "填色")
-	var color_row := HBoxContainer.new()
-	var color_label := Label.new()
-	color_label.text = "颜色"
-	color_row.add_child(color_label)
-	_fill_color_btn = ColorPickerButton.new()
-	_fill_color_btn.color = _fill_color
-	_fill_color_btn.custom_minimum_size = Vector2(48, 28)
-	_fill_color_btn.color_changed.connect(_on_fill_color_changed)
-	color_row.add_child(_fill_color_btn)
-	left_box.add_child(color_row)
-
-	var tag_row := HBoxContainer.new()
-	var tag_label := Label.new()
-	tag_label.text = "标签"
-	tag_row.add_child(tag_label)
-	_fill_tag_edit = LineEdit.new()
-	_fill_tag_edit.text = _fill_tag
-	_fill_tag_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_fill_tag_edit.text_submitted.connect(_on_fill_tag_submitted)
-	tag_row.add_child(_fill_tag_edit)
-	left_box.add_child(tag_row)
-
-	var preset_row := HBoxContainer.new()
-	for preset: String in ["walkable", "blocked", "water"]:
-		var preset_btn := Button.new()
-		preset_btn.text = preset
-		preset_btn.pressed.connect(_on_tag_preset.bind(preset))
-		preset_row.add_child(preset_btn)
-	left_box.add_child(preset_row)
-
-	# —— 模板 ——
+	# —— 模板 ——（填色系统的 UI 入口已移除：工具栏只保留 选择 / 添加组件，
+	# 颜色/标签/预设区一并删除；底层数据与回调保留，旧存档的填色区域照常显示）
 	_section_header_into(left_box, "组件模板")
 	var save_tpl_btn := Button.new()
 	save_tpl_btn.text = "选中组件存为模板"
@@ -1066,7 +1038,7 @@ func _build_left_panel() -> void:
 	left_box.add_child(_calib_box)
 
 	left_box.add_child(_hint_label(
-		"操作说明\n\n滚轮：缩放\n中键拖拽：平移\n右键拖拽：旋转\n左键：按当前工具操作（点击地图聚焦）\nEnter/双击：结束多边形\nDelete：删除选中\nCtrl+S：保存\nCtrl+Z / Ctrl+Shift+Z：撤销 / 重做\nEsc：回到选择工具"))
+		"操作说明\n\n滚轮：缩放\n中键拖拽：平移\n右键拖拽：旋转\n左键：按当前工具操作（点击地图聚焦）\nDelete：删除选中\nCtrl+S：保存\nCtrl+Z / Ctrl+Shift+Z：撤销 / 重做\nEsc：回到选择工具"))
 		
 
 ## 全部弹窗（只建一次，不随面板重建；主题引用 _ui_theme，缩放即时生效）
@@ -1152,6 +1124,22 @@ func _build_other_dialogs() -> void:
 	_rename_dialog.add_child(ren_box)
 	_rename_dialog.confirmed.connect(_on_rename_confirmed)
 	add_child(_rename_dialog)
+
+	# 移动组件到其他地图
+	_move_map_dialog = AcceptDialog.new()
+	_move_map_dialog.title = "移动到其他地图"
+	_move_map_dialog.ok_button_text = "移动"
+	var move_box := VBoxContainer.new()
+	move_box.add_theme_constant_override("separation", 8)
+	var move_label := Label.new()
+	move_label.text = "目标地图（组件在维度中的位置保持不变）："
+	move_box.add_child(move_label)
+	_move_map_opt = OptionButton.new()
+	_move_map_opt.custom_minimum_size = Vector2(320, 0)
+	move_box.add_child(_move_map_opt)
+	_move_map_dialog.add_child(move_box)
+	_move_map_dialog.confirmed.connect(_on_move_comp_confirmed)
+	add_child(_move_map_dialog)
 
 	# 删除地图 / 维度确认框
 	_delete_map_dialog = ConfirmationDialog.new()
@@ -1288,6 +1276,74 @@ func _on_rename_project() -> void:
 	_rename_dialog.title = "修改项目名称"
 	_rename_input.text = String(project_data["meta"].get("name", ""))
 	_rename_dialog.popup_centered()
+
+
+## 地图变换（数据 → Transform2D，与 MapNode.setup 同一公式）
+func _map_xform(m: Dictionary) -> Transform2D:
+	var t: Dictionary = m.get("transform", {})
+	return Transform2D(float(t.get("rotation", 0.0)),
+		Vector2.ONE * float(t.get("scale", 1.0)), 0.0,
+		Geo.vec2(t.get("position", [0.0, 0.0])))
+
+
+## 打开"移动到其他地图"对话框：列出项目内除当前地图外的所有地图
+func _on_move_comp_request() -> void:
+	if selected_node == null or not is_instance_valid(selected_node):
+		return
+	var cur_map_id := selected_node.parent_map.map_id()
+	_move_map_opt.clear()
+	_move_map_ids.clear()
+	for d: Dictionary in project_data.get("dimensions", []):
+		for m: Dictionary in d.get("maps", []):
+			var mid := String(m.get("id", ""))
+			if mid == cur_map_id or mid == "":
+				continue
+			_move_map_opt.add_item("%s / %s" % [String(d.get("name", "")), String(m.get("name", ""))])
+			_move_map_ids.append(mid)
+	if _move_map_ids.is_empty():
+		_set_status("没有其他地图可移动")
+		return
+	_move_map_dialog.popup_centered()
+
+
+func _on_move_comp_confirmed() -> void:
+	if selected_node == null or not is_instance_valid(selected_node):
+		return
+	var idx := _move_map_opt.selected
+	if idx < 0 or idx >= _move_map_ids.size():
+		return
+	var dst_id: String = _move_map_ids[idx]
+	var comp_data: Dictionary = selected_node.comp_data
+	var src_id := selected_node.parent_map.map_id()
+	if dst_id == src_id:
+		return
+	var src_map := _find_map_data_by_id(src_id)
+	var dst_map := _find_map_data_by_id(dst_id)
+	if src_map.is_empty() or dst_map.is_empty():
+		return
+	# 在维度中的位置不变：世界坐标保持，换算为目标地图的局部坐标
+	var world := _map_xform(src_map) * Geo.vec2(comp_data.get("position", [0.0, 0.0]))
+	var local := _map_xform(dst_map).affine_inverse() * world
+	var comp_id := String(comp_data.get("id", ""))
+	_begin_mutation("移动组件到其他地图")
+	(src_map["components"] as Array).erase(comp_data)
+	comp_data["position"] = [local.x, local.y]
+	(dst_map["components"] as Array).append(comp_data)
+	_commit_mutation()
+	# 目标地图在别的维度 → 先切维度（内含整场重建）
+	var dims: Array = project_data.get("dimensions", [])
+	var dst_dim := -1
+	for di in dims.size():
+		for m: Dictionary in (dims[di] as Dictionary).get("maps", []):
+			if String(m.get("id", "")) == dst_id:
+				dst_dim = di
+	if dst_dim >= 0 and dst_dim != current_dim_index:
+		_on_dim_selected(dst_dim)
+	else:
+		_refresh_all()
+	_focus_map(dst_id)
+	_select_by_id(comp_id)
+	_set_status("组件已移动到「%s」（维度内位置不变）" % String(dst_map.get("name", "")))
 
 
 func _on_rename_map() -> void:
@@ -1524,6 +1580,14 @@ func _refresh_templates() -> void:
 		return
 	for i in templates.size():
 		var row := HBoxContainer.new()
+		row.set_meta("tpl_row", true)
+		# 拖拽排序：按住左侧手柄上下拖（行内按钮会吃掉事件，手柄 Label 透传给行容器）
+		row.gui_input.connect(_on_tpl_drag_input.bind(i, _template_box))
+		var drag_hint := Label.new()
+		drag_hint.text = "⋮≡"
+		drag_hint.tooltip_text = "按住上下拖拽排序"
+		drag_hint.modulate = Color(1, 1, 1, 0.5)
+		row.add_child(drag_hint)
 		var use_btn := Button.new()
 		use_btn.text = String(templates[i].get("name", "模板"))
 		use_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1537,6 +1601,58 @@ func _refresh_templates() -> void:
 		row.add_child(edit_btn)
 		row.add_child(_del_button(_on_del_template.bind(i)))
 		_template_box.add_child(row)
+
+
+## 模板列表拖拽排序：按住手柄上下拖，拖拽中 move_child 不重建（保指针捕获）
+var _tpl_drag := {}  # {index, start_y, moved, box}
+
+func _on_tpl_drag_input(event: InputEvent, index: int, box: VBoxContainer) -> void:
+	if event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+		get_viewport().set_input_as_handled()  # 手柄上的按下/松开不穿透画布
+		if (event as InputEventMouseButton).pressed:
+			_tpl_drag = {"index": index,
+				"start_y": (event as InputEventMouseButton).global_position.y,
+				"moved": false, "box": box}
+			_begin_mutation("调整模板顺序")  # 记历史基线，松开时提交一条
+		else:
+			if _tpl_drag.get("moved", false):
+				_commit_mutation()
+				_save_project()
+				_refresh_templates()  # 刷新各行 bind 的索引
+			_tpl_drag = {}
+	elif event is InputEventMouseMotion and _tpl_drag.get("box", null) == box:
+		var gy: float = (event as InputEventMouseMotion).global_position.y
+		if not _tpl_drag.get("moved", false):
+			if absf(gy - float(_tpl_drag.get("start_y", gy))) < 5.0:
+				return
+			_tpl_drag["moved"] = true
+		_tpl_drag_to_nearest(gy, box)
+
+
+## 把拖拽中的模板移到鼠标最近的那一行
+func _tpl_drag_to_nearest(gy: float, box: VBoxContainer) -> void:
+	var rows: Array = []
+	for c in box.get_children():
+		if c is Control and (c as Control).has_meta("tpl_row"):
+			rows.append(c)
+	var templates: Array = project_data.get("templates", [])
+	var cur := int(_tpl_drag.get("index", 0))
+	if cur < 0 or cur >= rows.size() or cur >= templates.size():
+		return
+	var best := cur
+	var best_d := INF
+	for r: Control in rows:
+		var d: float = absf(r.get_global_rect().get_center().y - gy)
+		if d < best_d:
+			best_d = d
+			best = rows.find(r)
+	if best == cur:
+		return
+	var t: Dictionary = templates[cur]
+	templates.remove_at(cur)
+	templates.insert(best, t)
+	_tpl_drag["index"] = best
+	box.move_child(rows[cur], best)  # 实时反馈，不重建（重建会丢指针捕获）
 
 
 ## 进入模板编辑模式：检查器直接编辑模板数据
@@ -3028,6 +3144,11 @@ func _build_component_inspector() -> void:
 		spin.value_changed.connect(_on_position_changed.bind(axis))
 		pos_row.add_child(spin)
 	_inspector_box.add_child(pos_row)
+	var move_map_btn := Button.new()
+	move_map_btn.text = "移动到其他地图…"
+	move_map_btn.tooltip_text = "把组件移到另一张地图（可跨维度），在维度中的位置保持不变"
+	move_map_btn.pressed.connect(_on_move_comp_request)
+	_inspector_box.add_child(move_map_btn)
 
 	_section_header_into(_inspector_box, "文本")
 	var texts: Array = comp.get("texts", [])
