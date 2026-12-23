@@ -1709,6 +1709,67 @@ func _run() -> void:
 	ps39d.bottom_collapsed = false
 	ps39d.right_collapsed = false
 	ps39d.refresh()
+	# 边界环绕：边界 = 面板之间的可见区；环绕只传送鼠标并重置采样基准（无相机补偿）
+	var cam_w: CameraController = editor.camera
+	var vp_w: Vector2 = get_viewport().get_visible_rect().size
+	var zoom_keep: Vector2 = cam_w.zoom
+	var rot_keep: float = cam_w.rotation
+	var pos_keep: Vector2 = cam_w.global_position
+	cam_w.zoom = Vector2.ONE
+	cam_w.rotation = 0.0
+	cam_w.drag_rect = Rect2(Vector2(400.0, 56.0), Vector2(1200.0, 800.0))
+	cam_w.global_position = Vector2.ZERO
+	var tgt_edge: Vector2 = cam_w._wrap_mouse_if_at_edge(Vector2(400.0, 400.0))
+	_check(tgt_edge != Vector2.INF and absf(tgt_edge.x - 1597.0) < 0.01
+		and absf(tgt_edge.y - 400.0) < 0.01,
+		"鼠标到面板右缘(可见区左边缘) → 传送到可见区右侧（%s）" % tgt_edge)
+	var tgt_panel: Vector2 = cam_w._wrap_mouse_if_at_edge(Vector2(100.0, 400.0))
+	_check(tgt_panel != Vector2.INF and absf(tgt_panel.x - 1597.0) < 0.01,
+		"越过边缘到面板上 → 同样传送到可见区右侧（%s）" % tgt_panel)
+	var tgt_right: Vector2 = cam_w._wrap_mouse_if_at_edge(Vector2(1600.0, 400.0))
+	_check(tgt_right != Vector2.INF and absf(tgt_right.x - 403.0) < 0.01,
+		"鼠标到右面板左缘 → 传送到可见区左侧（%s）" % tgt_right)
+	var tgt_top: Vector2 = cam_w._wrap_mouse_if_at_edge(Vector2(1000.0, 56.0))
+	_check(tgt_top != Vector2.INF and absf(tgt_top.y - 853.0) < 0.01,
+		"鼠标到顶栏下缘 → 传送到可见区下方（%s）" % tgt_top)
+	var tgt_mid: Vector2 = cam_w._wrap_mouse_if_at_edge(Vector2(1000.0, 400.0))
+	_check(tgt_mid == Vector2.INF, "可见区中部不环绕")
+	_check(cam_w.global_position == Vector2.ZERO, "环绕不产生相机补偿（补偿由采样基准重置承担）")
+	# 拖拽采样平移
+	cam_w._has_last_mouse = false
+	cam_w._wrap_pending = false
+	cam_w._pan_step(Vector2(500.0, 300.0))  # 首帧只建基准
+	cam_w._pan_step(Vector2(520.0, 310.0))
+	_check(cam_w.global_position.distance_to(Vector2(-20.0, -10.0)) < 0.01,
+		"拖拽按鼠标位置采样平移（%s）" % cam_w.global_position)
+	# 环绕后首帧只重置基准，不产生 warp 跳变位移
+	cam_w.global_position = Vector2.ZERO
+	cam_w._wrap_pending = true
+	cam_w._pan_step(Vector2(1597.0, 300.0))
+	_check(cam_w.global_position == Vector2.ZERO, "环绕后首帧不产生跳变位移")
+	cam_w._pan_step(Vector2(1600.0, 300.0))
+	_check(cam_w.global_position.distance_to(Vector2(-3.0, 0.0)) < 0.01,
+		"环绕后继续正常平移（%s）" % cam_w.global_position)
+	# 旋转视图下采样方向正确
+	cam_w.global_position = Vector2.ZERO
+	cam_w.rotation = PI * 0.5
+	cam_w._has_last_mouse = false
+	cam_w._wrap_pending = false
+	cam_w._pan_step(Vector2(500.0, 300.0))
+	cam_w._pan_step(Vector2(510.0, 300.0))
+	var expect_rot := -Vector2(10.0, 0.0).rotated(PI * 0.5)
+	_check(cam_w.global_position.distance_to(expect_rot) < 0.01,
+		"旋转视图下采样平移方向正确（%s 期望 %s）" % [cam_w.global_position, expect_rot])
+	# 面板半透明
+	var lp_sb: StyleBox = editor.panel_system.left_panel.get_theme_stylebox("panel")
+	_check(lp_sb is StyleBoxFlat and absf((lp_sb as StyleBoxFlat).bg_color.a - 0.5) < 0.01,
+		"面板背景半透明 alpha=0.5（%s）" % (
+			(lp_sb as StyleBoxFlat).bg_color.a if lp_sb is StyleBoxFlat else "非 StyleBoxFlat"))
+	cam_w.zoom = zoom_keep
+	cam_w.rotation = rot_keep
+	cam_w.global_position = pos_keep
+	cam_w.drag_rect = Rect2()
+
 	# 滚轮屏蔽：ui_hover_active 时直调滚轮事件不改变缩放目标
 	var z39d: Vector2 = editor.camera._target_zoom
 	var wheel39d := InputEventMouseButton.new()

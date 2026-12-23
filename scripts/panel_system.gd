@@ -29,6 +29,27 @@ const BOTTOM_MIN := 120.0
 const BOTTOM_MAX := 520.0
 const BOTTOM_COLLAPSED := 30.0
 const HANDLE_W := 8.0
+## 面板背景不透明度（<1 即半透明）：透过面板能看到地图，
+## 拖拽环绕时面板区域同样算可见区
+const PANEL_ALPHA := 0.5
+
+
+## 把面板背景改为半透明（只改背景 stylebox，文字/控件不受影响）
+static func make_translucent(panel: PanelContainer) -> void:
+	if panel == null:
+		return
+	var base := panel.get_theme_stylebox("panel")
+	if base is StyleBoxFlat:
+		var flat := (base as StyleBoxFlat).duplicate() as StyleBoxFlat
+		var c := flat.bg_color
+		c.a = PANEL_ALPHA
+		flat.bg_color = c
+		panel.add_theme_stylebox_override("panel", flat)
+	else:
+		var flat2 := StyleBoxFlat.new()
+		flat2.bg_color = Color(0.1, 0.1, 0.13, PANEL_ALPHA)
+		flat2.set_content_margin_all(6.0)
+		panel.add_theme_stylebox_override("panel", flat2)
 
 # ---------- 状态 ----------
 var left_width := 230.0

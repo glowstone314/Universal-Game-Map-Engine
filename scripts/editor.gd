@@ -218,6 +218,8 @@ func _process(delta: float) -> void:
 	_update_coord_readout(get_global_mouse_position())
 	# 相机滚轮屏蔽：鼠标悬停在面板上时，滚轮不再缩放视角
 	camera.ui_hover_active = _mouse_over_ui()
+	# 环绕边界 = 面板之间的画布可见区（鼠标到面板边缘就传送，越过到面板上也会被拉回）
+	camera.drag_rect = panel_system.visible_rect()
 	# 兜底：拖拽中鼠标在 UI 上松开，release 事件被 Control 消费时在这里收尾
 	if ( _dragging_comp or _drag_region ) and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		_comp_drag_end()
@@ -520,6 +522,14 @@ func _build_ui_panels() -> void:
 	_build_right_panel()
 	_build_statusbar()
 	_build_bottom_panel()
+	# 面板半透明：透过面板能看到地图（拖拽环绕时面板区域同样算可见区）
+	for p: PanelContainer in [panel_system.left_panel, panel_system.right_panel,
+			panel_system.bottom_panel]:
+		PanelSystem.make_translucent(p)
+	for holder: Control in [panel_system.top_bar, panel_system.status_bar]:
+		for c in holder.get_children():
+			if c is PanelContainer:
+				PanelSystem.make_translucent(c)
 	panel_system.refresh()
 	# 窗口缩放时重排；重建会重复走到这里，需防重复连接
 	if not get_viewport().size_changed.is_connected(panel_system.refresh):
