@@ -363,6 +363,8 @@ func new_icon_item(path: String) -> Dictionary:
 		"size": 32.0,
 		"scale": 1.0,
 		"rotation": 0.0,          # 图标自身旋转（度）
+		"flip_h": false,          # 水平镜像
+		"flip_v": false,          # 垂直镜像
 		"follow_rotation": true,  # 副图标：是否随主图标旋转（主图标忽略此字段）
 	}
 

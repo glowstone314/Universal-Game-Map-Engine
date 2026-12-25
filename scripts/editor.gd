@@ -21,6 +21,7 @@ var project_data := {}
 ## 不用 UndoRedo 类：其 commit_action 会立刻执行 do 方法，导致每次提交都整场重建。
 var _history: Array[Dictionary] = []
 var _history_index := -1
+var _asset_refs_cache := {}  # 曾出现过的资产引用缓存（路径 → true）
 
 var current_dim_index := 0
 var current_map_id := ""
@@ -190,6 +191,7 @@ func _ready() -> void:
 	current_map_id = ""
 	_history = [project_data.duplicate(true)]
 	_history_index = 0
+	_rebuild_asset_refs_cache()  # 曾出现过的资产引用缓存：保存清理时不再遍历历史
 	ui_font_scale = Store.get_ui_font_scale()
 	comp_scale_with_view = bool(Store.get_editor_setting("comp_scale_with_view", true))
 	_build_world()
@@ -201,10 +203,17 @@ func _ready() -> void:
 ## 保存项目：把撤销历史里出现过的资产引用一并保留（B 逻辑），
 ## 保证「删除组件 → 保存 → 撤销」恢复后图片不失效。
 func _save_project() -> bool:
-	var keep := {}
+	# 曾出现过的引用缓存只增不减（打开项目时建一次，这里增量并入当前状态）；
+	# 保存时不再遍历全部撤销历史——那是保存卡顿数秒的来源
+	Store._collect_asset_refs(project_data, _asset_refs_cache)
+	return Store.save_project(project_id, project_data, _asset_refs_cache)
+
+
+## 重建"曾出现过的资产引用"缓存：当前数据 + 全部撤销历史快照（只在打开项目时一次）
+func _rebuild_asset_refs_cache() -> void:
+	_asset_refs_cache = {}
 	for snap: Dictionary in _history:
-		Store._collect_asset_refs(snap, keep)
-	return Store.save_project(project_id, project_data, keep)
+		Store._collect_asset_refs(snap, _asset_refs_cache)
 
 
 func _exit_tree() -> void:
@@ -3829,6 +3838,18 @@ func _icon_row(items: Array, index: int, for_tip := false) -> Control:
 	rot_spin.tooltip_text = "旋转（度）"
 	rot_spin.value_changed.connect(_on_icon_rotation_changed.bind(items, index))
 	prop_row.add_child(rot_spin)
+	var flip_h_check := CheckBox.new()
+	flip_h_check.text = "水平镜像"
+	flip_h_check.tooltip_text = "左右翻转图标"
+	flip_h_check.button_pressed = bool(item.get("flip_h", false))
+	flip_h_check.toggled.connect(_on_icon_flip_toggled.bind(items, index, "flip_h"))
+	prop_row.add_child(flip_h_check)
+	var flip_v_check := CheckBox.new()
+	flip_v_check.text = "垂直镜像"
+	flip_v_check.tooltip_text = "上下翻转图标"
+	flip_v_check.button_pressed = bool(item.get("flip_v", false))
+	flip_v_check.toggled.connect(_on_icon_flip_toggled.bind(items, index, "flip_v"))
+	prop_row.add_child(flip_v_check)
 	if not is_main:
 		for axis in 2:
 			var off_spin := SpinBox.new()
@@ -3857,6 +3878,12 @@ func _on_icon_scale_changed(value: float, items: Array, index: int) -> void:
 func _refresh_icon_visual() -> void:
 	if selected_node != null and is_instance_valid(selected_node):
 		selected_node.refresh_visual()
+
+
+## 图标镜像开关（key = "flip_h" / "flip_v"）
+func _on_icon_flip_toggled(on: bool, items: Array, index: int, key: String) -> void:
+	items[index][key] = on
+	_refresh_icon_visual()
 
 
 func _on_icon_rotation_changed(value: float, items: Array, index: int) -> void:
@@ -4309,7 +4336,7 @@ func _build_bottom_panel() -> void:
 	_bottom_header.add_child(_bottom_add_text_region_btn)
 	_bottom_add_legend_btn = Button.new()
 	_bottom_add_legend_btn.text = "+ 图例区域"
-	_bottom_add_legend_btn.tooltip_text = "添加图例区域：展示主图标 → 说明（预览下点图标可列出对应组件）"
+	_bottom_add_legend_btn.tooltip_text = "添加图例区域：展示图标 → 说明（预览下点图标可列出对应组件）"
 	_bottom_add_legend_btn.pressed.connect(_on_bottom_add_region.bind("legend"))
 	_bottom_header.add_child(_bottom_add_legend_btn)
 	# 不用 autowrap 的 _hint_label：HBox 中 autowrap 的 Label min 宽度是单字，
@@ -4527,13 +4554,16 @@ func _make_bottom_region_panel(region: Dictionary, width: float) -> PanelContain
 	var kind := String(region.get("type", "text_image"))
 	var content: Control = _make_legend_region_content(region) if kind == "legend" \
 		else _make_text_image_region_content(region)
-	# 内容超出区域时滚动：横向填充（行满转行）纵滚；纵向填充（列满转列）横滚
+	# 内容超出区域时滚动：横向填充（行满转行）纵滚；纵向填充（列满转列）横滚。
+	# 滚动条用 SHOW_ALWAYS 固定占位：AUTO 下滚动条随内容高度出现/消失，
+	# 内容宽度变化引起 VFlow 换列、再引起高度变化 → 布局互馈死循环
+	# （大项目图例条目多时实测卡死，bh 变化跨过换列临界点即触发）
 	var scroll := ScrollContainer.new()
 	var vertical_fill: bool = kind == "legend" and String(region.get("fill_dir", "h")) == "v"
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO if vertical_fill \
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_ALWAYS if vertical_fill \
 		else ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED if vertical_fill \
-		else ScrollContainer.SCROLL_MODE_AUTO
+		else ScrollContainer.SCROLL_MODE_SHOW_ALWAYS
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.add_child(content)
@@ -4647,10 +4677,20 @@ func _make_text_image_region_content(region: Dictionary) -> Control:
 			h.add_child(lbl)
 		else:
 			var tr := TextureRect.new()
-			tr.texture = Store.load_texture_from_project(project_id, String(it.get("path", "")))
+			var img_tex := Store.load_texture_from_project(project_id, String(it.get("path", "")))
+			tr.texture = img_tex
 			tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 			tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-			tr.custom_minimum_size = Vector2(48.0, 48.0) * maxf(float(it.get("scale", 1.0)), 0.05)
+			# 按图片实际宽高比定尺寸：长边 = 48×缩放，短边按比例。
+			# 固定正方形会让宽图上下留白、竖图左右留白（占位与图不符）。
+			var box := 48.0 * maxf(float(it.get("scale", 1.0)), 0.05)
+			var bw := box
+			var bh := box
+			if img_tex != null and img_tex.get_width() > 0 and img_tex.get_height() > 0:
+				var longest := float(maxi(img_tex.get_width(), img_tex.get_height()))
+				bw = box * float(img_tex.get_width()) / longest
+				bh = box * float(img_tex.get_height()) / longest
+			tr.custom_minimum_size = Vector2(bw, bh)
 			h.add_child(tr)
 	if items.is_empty():
 		var hint := Label.new()
@@ -4749,7 +4789,7 @@ func _make_legend_region_content(region: Dictionary) -> Control:
 	var items: Array = _legend_items_for(region)
 	if items.is_empty():
 		var hint := Label.new()
-		hint.text = "（空图例：选中后右侧添加条目或一键读取地图主图标）" if not preview_mode else "（无图例）"
+		hint.text = "（空图例：选中后右侧添加条目或一键读取地图所有图标）" if not preview_mode else "（无图例）"
 		hint.modulate = Color(1, 1, 1, 0.4)
 		flow.add_child(hint)
 		return flow
@@ -4833,7 +4873,7 @@ func _legend_drag_to_nearest(gp: Vector2, flow: Control, owner_id: String) -> vo
 
 # ---------- 图例数据操作 ----------
 
-## 一键读取：把拥有地图上所有组件的主图标（icons[0]）去重登记进图例
+## 一键读取：把拥有地图上所有组件的全部图标（主 + 副）按路径去重登记进图例
 func _on_legend_scan(region: Dictionary) -> void:
 	var owner_id := _legend_owner_map_id(region)
 	var map_data := _find_map_data_by_id(owner_id)
@@ -4845,22 +4885,33 @@ func _on_legend_scan(region: Dictionary) -> void:
 	var existing := {}
 	for it: Dictionary in items:
 		existing[String(it.get("icon_path", ""))] = true
-	_begin_mutation("读取地图主图标")
+	_begin_mutation("读取地图图标")
 	var added := 0
 	for c: Dictionary in map_data.get("components", []):
 		var icons: Array = c.get("icons", [])
-		if icons.is_empty():
-			continue
-		var icon_path := String((icons[0] as Dictionary).get("path", ""))
-		if icon_path == "" or existing.has(icon_path):
-			continue
-		existing[icon_path] = true
-		# 说明默认取该组件悬停注释的第一个文本（无注释则留空由用户填）
-		items.append(Store.new_legend_item(icon_path, _comp_tooltip_first_text(c)))
-		added += 1
+		for icon: Dictionary in icons:
+			var icon_path := String(icon.get("path", ""))
+			if icon_path == "" or existing.has(icon_path):
+				continue
+			existing[icon_path] = true
+			# 说明默认取该组件悬停注释的第一个文本（无注释则留空由用户填）
+			items.append(Store.new_legend_item(icon_path, _comp_tooltip_first_text(c)))
+			added += 1
+		# 悬浮注释里的图标元素同样登记（元素也是 icon 项，path 字段同名）
+		var tip: Variant = c.get("tooltip")
+		if tip is Dictionary:
+			for e: Dictionary in _tip_elements(tip):
+				if String(e.get("type", "")) != "icon":
+					continue
+				var tip_path := String(e.get("path", ""))
+				if tip_path == "" or existing.has(tip_path):
+					continue
+				existing[tip_path] = true
+				items.append(Store.new_legend_item(tip_path, _comp_tooltip_first_text(c)))
+				added += 1
 	_commit_mutation()
 	_after_mutation()
-	_set_status("已读取 %d 个主图标进图例" % added)
+	_set_status("已读取 %d 个图标进图例" % added)
 
 
 ## 组件悬停注释的第一个文本；无注释/无文本返回空串
@@ -5055,8 +5106,8 @@ func _build_legend_region_inspector(region: Dictionary) -> void:
 	var btn_row := HBoxContainer.new()
 	btn_row.add_theme_constant_override("separation", 4)
 	var scan_btn := Button.new()
-	scan_btn.text = "读取地图所有主图标"
-	scan_btn.tooltip_text = "扫描本地图上所有组件的主图标（icons[0]），去重后加入图例"
+	scan_btn.text = "读取地图所有图标"
+	scan_btn.tooltip_text = "扫描本地图上所有组件的全部图标（含主/副），按图标路径去重后加入图例"
 	scan_btn.pressed.connect(_on_legend_scan.bind(region))
 	btn_row.add_child(scan_btn)
 	var add_btn := Button.new()

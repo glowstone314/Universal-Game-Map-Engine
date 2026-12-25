@@ -86,6 +86,9 @@ func _make_icon(item: Dictionary) -> Sprite2D:
 		# 基础适配比例（长边压到 size）× 用户缩放
 		var base := want / longest if longest > 0.0 else 1.0
 		sprite.scale = Vector2.ONE * base * float(item.get("scale", 1.0))
+	# 镜像：水平 / 垂直翻转（Sprite2D 原生 flip，不影响缩放与旋转）
+	sprite.flip_h = bool(item.get("flip_h", false))
+	sprite.flip_v = bool(item.get("flip_v", false))
 	# 位置与旋转由 _rebuild_children 统一处理（涉及主/副图标跟随逻辑）
 	return sprite
 

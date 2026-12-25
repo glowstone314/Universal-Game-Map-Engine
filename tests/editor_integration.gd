@@ -401,6 +401,29 @@ func _run() -> void:
 		and editor.selected_node.global_position.distance_to(mv_world_before) < 0.01,
 		"移回原地图后位置与最初一致")
 
+	# 12d. 图标镜像（水平 / 垂直翻转）
+	editor._select_by_id(comp2_id)
+	var icons_f: Array = editor.selected_node.comp_data.get("icons", [])
+	var had_icons_f := not icons_f.is_empty()
+	if icons_f.is_empty():
+		icons_f.append(store.new_icon_item("assets/none.png"))
+		editor.selected_node.comp_data["icons"] = icons_f
+		editor.selected_node.refresh_visual()
+	editor._on_icon_flip_toggled(true, icons_f, 0, "flip_h")
+	editor._on_icon_flip_toggled(true, icons_f, 0, "flip_v")
+	var sp_flip: Sprite2D = null
+	for c_f in editor.selected_node.find_children("*", "Sprite2D", true, false):
+		sp_flip = c_f as Sprite2D  # rebuild 用 queue_free，旧节点仍在树中 → 取最后一个
+	_check(bool(icons_f[0]["flip_h"]) and bool(icons_f[0]["flip_v"])
+		and sp_flip != null and sp_flip.flip_h and sp_flip.flip_v,
+		"图标水平/垂直镜像写入数据并生效")
+	editor._on_icon_flip_toggled(false, icons_f, 0, "flip_h")
+	editor._on_icon_flip_toggled(false, icons_f, 0, "flip_v")
+	_check(not bool(icons_f[0]["flip_h"]) and not bool(icons_f[0]["flip_v"]), "镜像可取消")
+	if not had_icons_f:
+		icons_f.clear()
+		editor.selected_node.refresh_visual()
+
 	# 12c. 右下角实时显示当前地图
 	_check(editor._map_label != null
 		and editor._map_label.text.contains(String(editor._current_map_data().get("name", ""))),
@@ -1389,6 +1412,28 @@ func _run() -> void:
 	_check(lbl38i.get_theme_font_size("font_size") == 24
 		and lbl38i.get_theme_color("font_color") == Color("ff8000"),
 		"文字大小/颜色显示生效")
+	# 图文区域图片按实际宽高比定尺寸（宽图不再上下留白）
+	var ratio_img := Image.create(96, 32, false, Image.FORMAT_RGBA8)
+	ratio_img.fill(Color(0.2, 0.8, 0.4))
+	var ratio_path := ProjectSettings.globalize_path("user://probe_ratio.png")
+	ratio_img.save_png(ratio_path)
+	var ratio_rel: String = store.import_image(editor.project_id, ratio_path)
+	(region38a["items"] as Array).append({"type": "image", "path": ratio_rel, "scale": 1.0, "row": 0})
+	editor._rebuild_bottom_panel()
+	await get_tree().process_frame
+	# 重建后旧显示树已 freed → 重新取 region38a 的显示容器
+	var ti_v38b: VBoxContainer = (editor._bottom_regions_box.get_child(0).get_child(0)
+		as ScrollContainer).get_child(0) as VBoxContainer
+	var ratio_found := false
+	for hb in ti_v38b.get_children():
+		if hb is HBoxContainer:
+			for cc in (hb as HBoxContainer).get_children():
+				if cc is TextureRect and absf((cc as TextureRect).custom_minimum_size.y - 16.0) < 0.01 						and absf((cc as TextureRect).custom_minimum_size.x - 48.0) < 0.01:
+					ratio_found = true
+	_check(ratio_found, "宽图按比例定尺寸（96×32 → 48×16，无上下留白）")
+	(region38a["items"] as Array).remove_at((region38a["items"] as Array).size() - 1)
+	editor._rebuild_bottom_panel()
+	await get_tree().process_frame
 	# 鼠标不在 UI 上时 _mouse_over_ui 为 false（悬停拾取不被误屏蔽）
 	_check(editor._mouse_over_ui() == false, "无悬停控件时鼠标不在 UI 上")
 	# 组件：A 主图标 ×2（其一命名"补给站"）、B 主图标 ×1、无图标 ×1
@@ -1400,6 +1445,14 @@ func _run() -> void:
 	imgB.fill(Color(0.0, 0.0, 1.0))
 	var srcB := ProjectSettings.globalize_path("user://legend_icon_b.png")
 	imgB.save_png(srcB)
+	var imgC := Image.create(6, 6, false, Image.FORMAT_RGBA8)
+	imgC.fill(Color(0.0, 1.0, 0.0))
+	var srcC := ProjectSettings.globalize_path("user://legend_icon_c.png")
+	imgC.save_png(srcC)
+	var imgD := Image.create(6, 6, false, Image.FORMAT_RGBA8)
+	imgD.fill(Color(1.0, 1.0, 0.0))
+	var srcD := ProjectSettings.globalize_path("user://legend_icon_d.png")
+	imgD.save_png(srcD)
 	editor._place_component_from_pending(Vector2(300.0, 300.0))
 	var compA1_id: String = String(editor.selected_node.comp_data["id"])
 	editor._add_text()
@@ -1412,6 +1465,9 @@ func _run() -> void:
 	editor._on_file_selected(srcA)
 	editor._place_component_from_pending(Vector2(420.0, 300.0))
 	var compB_id: String = String(editor.selected_node.comp_data["id"])
+	# 给 compB 加一个不同路径的副图标：扫描"读取所有图标"时应把它也登记进图例
+	(editor.selected_node.comp_data["icons"] as Array).append(
+		store.new_icon_item(store.import_image(editor.project_id, srcC)))
 	editor._file_purpose = "icon_add"
 	editor._on_file_selected(srcB)
 	editor._place_component_from_pending(Vector2(480.0, 300.0))
@@ -1422,14 +1478,21 @@ func _run() -> void:
 	editor._on_tip_add_clicked("text", editor.selected_node.comp_data)
 	editor._on_text_submitted("资源点注释",
 		((editor.selected_node.comp_data["tooltip"] as Dictionary)["elements"] as Array), 0)
+	# 注释里再放一个图标元素(srcD)：扫描"读取所有图标"时应包含悬浮注释图标
+	var tip_icon: Dictionary = store.new_tip_element("icon")
+	tip_icon["path"] = store.import_image(editor.project_id, srcD)
+	((editor.selected_node.comp_data["tooltip"] as Dictionary)["elements"] as Array).append(tip_icon)
 	editor._select_bottom_region(String(region38b["id"]))
 	_check(editor._legend_items_for(region38b).is_empty(), "扫描前图例为空")
 	editor._on_legend_scan(region38b)
 	var legend_items: Array = editor._legend_items_for(region38b)
-	_check(legend_items.size() == 2, "一键读取主图标去重（%d 条）" % legend_items.size())
+	_check(legend_items.size() == 4,
+		"一键读取所有图标：组件主/副 + 悬浮注释图标按路径去重 = %d 条" % legend_items.size())
 	_check(String((legend_items[0] as Dictionary)["desc"]) == "资源点注释"
-		and String((legend_items[1] as Dictionary)["desc"]) == "",
-		"扫描说明取组件悬停注释首文本（无注释组件为空）")
+		and String((legend_items[1] as Dictionary)["desc"]) == "资源点注释"
+		and String((legend_items[2] as Dictionary)["desc"]) == ""
+		and String((legend_items[3] as Dictionary)["desc"]) == "",
+		"说明取组件悬停注释首文本（无注释组件为空）")
 	# 修改说明
 	editor._on_legend_desc_submitted("补给类", dim38_id, 0)
 	_check(String((legend_items[0] as Dictionary)["desc"]) == "补给类", "图例说明可修改")
@@ -1454,7 +1517,7 @@ func _run() -> void:
 	_check(editor._legend_owner_map_id(region38b) == map38_id, "来源地图正确")
 	# 切回本地图例并预览测试
 	editor._on_bottom_source_selected(0, region38b, map_ids38)
-	_check(editor._legend_items_for(region38b).size() == 2, "切回本地图例")
+	_check(editor._legend_items_for(region38b).size() == 4, "切回本地图例（含副/注释图标共 4 条）")
 	editor._set_preview_mode(true)
 	var comp_a1_icon: String = _comp_main_icon(editor, dim38_id, compA1_id)
 	var item_a: Dictionary = {}
@@ -1530,7 +1593,7 @@ func _run() -> void:
 	for c in flow38b.get_children():
 		if c is Button and (c as Button).has_meta("legend_item"):
 			btns38b.append(c)
-	_check(btns38b.size() == 2, "图例区域显示两个可拖条目")
+	_check(btns38b.size() == 4, "图例区域显示四个可拖条目")
 	var items38b: Array = editor._legend_items_for(legend_region38b)
 	var id38b0: String = String((items38b[0] as Dictionary)["id"])
 	var id38b1: String = String((items38b[1] as Dictionary)["id"])
@@ -1559,15 +1622,15 @@ func _run() -> void:
 	var scroll38v: ScrollContainer = editor._bottom_regions_box.get_child(2).get_child(0) as ScrollContainer
 	var flow38v: Container = scroll38v.get_child(0) as Container
 	_check(flow38v is VFlowContainer
-		and scroll38v.horizontal_scroll_mode == ScrollContainer.SCROLL_MODE_AUTO
+		and scroll38v.horizontal_scroll_mode == ScrollContainer.SCROLL_MODE_SHOW_ALWAYS
 		and scroll38v.vertical_scroll_mode == ScrollContainer.SCROLL_MODE_DISABLED,
-		"纵向填充：VFlow 容器 + 水平滚动条")
+		"纵向填充：VFlow 容器 + 固定占位水平滚动条（SHOW_ALWAYS 防布局互馈）")
 	editor._on_bottom_fill_dir_selected(0, legend_region38b)
 	await get_tree().process_frame
 	var scroll38h: ScrollContainer = editor._bottom_regions_box.get_child(2).get_child(0) as ScrollContainer
 	_check(scroll38h.get_child(0) is HFlowContainer
-		and scroll38h.vertical_scroll_mode == ScrollContainer.SCROLL_MODE_AUTO,
-		"横向填充还原：HFlow + 纵向滚动条")
+		and scroll38h.vertical_scroll_mode == ScrollContainer.SCROLL_MODE_SHOW_ALWAYS,
+		"横向填充还原：HFlow + 固定占位纵向滚动条")
 
 	# 注:分隔条真实事件路径(press→motion 流、指针捕获)headless 下无法覆盖
 	# (DisplayServer dummy 无 gui 鼠标路由),以窗口模式 Input.parse_input_event
