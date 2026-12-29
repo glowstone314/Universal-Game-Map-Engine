@@ -344,9 +344,9 @@ func new_text_item(content: String) -> Dictionary:
 		"id": gen_id("txt"),
 		"content": content,
 		"offset": [0.0, 24.0],
-		"font_size": 16,
+		"font_size": 36,
 		"color": "#ffffff",
-		"outline_enabled": true,       # 描边开关（默认开：浅色背景图上保证可读）
+		"outline_enabled": false,      # 描边默认关
 		"outline_color": "#000000d9",  # 描边颜色
 		"outline_size": 4,             # 描边粗细
 		"shadow_enabled": false,       # 阴影开关（默认关）
@@ -376,6 +376,7 @@ func new_tip_element(kind: String) -> Dictionary:
 			var t := new_text_item("注释文本")
 			t["type"] = "text"
 			t["color"] = "#000000"  # 注释卡片白底，文字默认黑色
+			t["font_size"] = 24     # 注释文本默认字号
 			return t
 		"icon":
 			var i := new_icon_item("")
