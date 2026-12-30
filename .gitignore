@@ -6,3 +6,5 @@
 .workbuddy/
 
 build/
+# godot-ai 插件：由插件自动更新，不入库
+addons/godot_ai/

@@ -11,7 +11,7 @@ var _name_input: LineEdit
 var _delete_target := ""
 var _font_scale := 1.0
 var _about_dialog: AcceptDialog
-var _about_text: Label
+var _about_text: RichTextLabel
 
 
 ## 显式字号按用户设置的字体缩放换算
@@ -89,9 +89,14 @@ func _build_ui() -> void:
 	_about_dialog.ok_button_text = "关闭"
 	var about_box := VBoxContainer.new()
 	about_box.add_theme_constant_override("separation", 8)
-	_about_text = Label.new()
+	# 富文本：支持 [url] 点击打开（meta_clicked → 系统浏览器）
+	_about_text = RichTextLabel.new()
+	_about_text.bbcode_enabled = true
+	_about_text.fit_content = true
+	_about_text.scroll_active = false
 	_about_text.custom_minimum_size = Vector2(420, 0)
-	_about_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_about_text.meta_clicked.connect(func(meta: Variant) -> void:
+		OS.shell_open(str(meta)))
 	about_box.add_child(_about_text)
 	_about_dialog.add_child(about_box)
 	add_child(_about_dialog)
@@ -125,12 +130,13 @@ func _on_about() -> void:
 	var engine_ver := String(Engine.get_version_info().get("string", ""))
 	_about_text.text = (
 		"通用游戏地图引擎\n"
-		+ "版本：%s\n" % ver
-		+ "引擎：Godot %s\n\n" % engine_ver
-		+ "把游戏世界整理成「维度 → 地图 → 组件 / 区域」的层级结构，"
-		+ "给地图打点、标坐标、配图例，并导出为可分享的项目包。\n\n"
-		+ "https://github.com/glowstone314/Universal-Game-Map-Engine\n"
-		+ "数据目录：%s" % ProjectSettings.globalize_path("user://"))
+		+ "[font_size=15]版本：%s\n" % ver
+		+ "引擎：Godot %s[/font_size]\n\n" % engine_ver
+		+ "[font_size=14]把游戏世界整理成「维度 → 地图 → 组件 / 区域」的层级结构，"
+		+ "给地图打点、标坐标、配图例，并导出为可分享的项目包。[/font_size]\n\n"
+		+ "[color=#6ab0f3][url=https://github.com/glowstone314/Universal-Game-Map-Engine]"
+		+ "https://github.com/glowstone314/Universal-Game-Map-Engine[/url][/color]\n\n"
+		+ "[font_size=14]数据目录：%s[/font_size]" % ProjectSettings.globalize_path("user://"))
 	_about_dialog.popup_centered()
 
 
