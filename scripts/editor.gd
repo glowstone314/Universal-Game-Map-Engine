@@ -329,6 +329,7 @@ func _refresh_all() -> void:
 		var node := MapNode.new()
 		dimension_root.add_child(node)
 		node.setup(map_data, project_id)
+		node.coord_overlay.visible = not preview_mode  # 预览下隐藏坐标标记
 		node.rebuild_components()
 		node.rebuild_reference_images()
 		for cn: ComponentNode in node.component_nodes:
@@ -553,6 +554,42 @@ func _on_panel_system_changed() -> void:
 	Store.set_editor_setting("ui_left_collapsed", panel_system.left_collapsed)
 	Store.set_editor_setting("ui_right_collapsed", panel_system.right_collapsed)
 	Store.set_editor_setting("bottom_panel_collapsed", panel_system.bottom_collapsed)
+	# 占角/折叠开关与占角下的面板宽度都会改变底部区域行的可用宽度
+	# （PanelSystem inset 变化），需要让区域宽度立即跟随。
+	# 宽度微调走轻量刷新（只改区域面板宽度，拖拽每帧可承受）；
+	# 折叠/展开时行被清空则走完整重建。
+	var occupy_key := "%s/%s/%s/%d/%d" % [panel_system.left_occupy, panel_system.right_occupy,
+		panel_system.bottom_collapsed,
+		int(panel_system.bottom_left_inset()), int(panel_system.bottom_right_inset())]
+	if occupy_key != _last_occupy_key:
+		_last_occupy_key = occupy_key
+		if _bottom_regions_box.get_child_count() == 0:
+			_rebuild_bottom_panel()
+		else:
+			_refresh_bottom_region_widths()
+
+
+var _last_occupy_key := ""
+
+
+## 只更新底部各区域面板的宽度（不重建内容）：占角开关/占角下侧面板拖宽时调用
+func _refresh_bottom_region_widths() -> void:
+	var regions: Array = _bottom_regions_data()
+	if regions.is_empty() or _bottom_regions_box.get_child_count() == 0:
+		return
+	var avail := _bottom_regions_avail(regions.size())
+	var total_ratio := 0.0
+	for r: Dictionary in regions:
+		total_ratio += maxf(float(r.get("ratio", 1.0)), BOTTOM_REGION_MIN_RATIO)
+	if total_ratio <= 0.0:
+		total_ratio = 1.0
+	var pi := 0
+	for c in _bottom_regions_box.get_children():
+		if c is PanelContainer and pi < regions.size():
+			var r: Dictionary = regions[pi]
+			(c as PanelContainer).custom_minimum_size.x = maxf(
+				avail * maxf(float(r.get("ratio", 1.0)), BOTTOM_REGION_MIN_RATIO) / total_ratio, 60.0)
+			pi += 1
 
 
 func _build_topbar() -> void:
@@ -2173,6 +2210,9 @@ func _set_preview_mode(on: bool) -> void:
 	_clear_selection()
 	_legend_list_active = false
 	_rebuild_bottom_panel()
+	# 预览下隐藏坐标原点与标定点（游戏视角看图，不显示编辑辅助标记）
+	for mn in map_nodes:
+		mn.coord_overlay.visible = not on
 	if on:
 		_set_status("预览模式：滚轮缩放 / 左键或中键拖拽 / 右键旋转 / 点击绿色跳转标记导航（Esc 返回编辑）")
 	else:
